@@ -1,0 +1,26 @@
+[project]
+name = "mef-silicon"
+version = "1.0.0"
+description = "Hourly Marginal Emissions Factors (CO2, SO2, NOx), Newey-West HAC, Rolling Trajectories & Day-Block Bootstrap in Raw ARM64 NEON"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [
+    { name = "Md Deluair Hossen", email = "deluair@users.noreply.github.com" },
+]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "statsmodels>=0.14",
+    "matplotlib>=3.7",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"

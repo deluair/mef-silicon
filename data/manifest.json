@@ -1,0 +1,194 @@
+{
+  "dataset": "US EPA CAMPD (2025 Annual CEMS Hourly) + US EIA-930 (2025 Hourly Balancing Authority Grid Monitor)",
+  "vintage_checked_utc": "2026-12-24T14:34:03Z",
+  "year": 2025,
+  "days": 365,
+  "hours_per_region": 8760,
+  "timezone_alignment": "EPA CAMPD reports Local Standard Time (LST) year-round with no DST shift (365x24=8,760 hours). EIA-930 UTC Time at End of Hour is shifted by -1h (hour-beginning) plus each BA's fixed LST offset (NYIS=UTC-5 EST, CISO=UTC-8 PST, ERCO=UTC-6 CST) for exact hour-for-hour alignment.",
+  "units": {
+    "load": "MWh (CAMPD: hourly Gross Load MW x 1h; EIA-930: hourly Adjusted System Demand MW x 1h)",
+    "co2": "lbs (exact conversion: CAMPD CO2 Mass short tons x 2000.0; metric: 1 lb/MWh = 0.45359237 kg/MWh)",
+    "so2": "lbs (direct CAMPD CEMS stack SO2 Mass lbs)",
+    "nox": "lbs (direct CAMPD CEMS stack NOx Mass lbs)",
+    "mef": "lbs/MWh (multiply by 0.45359237 for kg/MWh)"
+  },
+  "regions_campd": [
+    "NY",
+    "CA",
+    "TX",
+    "WV"
+  ],
+  "regions_eia930": [
+    "NYIS",
+    "CISO",
+    "ERCO"
+  ],
+  "pollutants": [
+    "CO2",
+    "SO2",
+    "NOx"
+  ],
+  "citations": [
+    "Graff Zivin, J. S., Kotchen, M. J., & Mansur, E. T. (2014). Spatial and temporal heterogeneity of marginal emissions: Implications for electric cars and other electricity-shifting policies. Journal of Economic Behavior & Organization, 107, 248-268.",
+    "Holland, S. P., Mansur, E. T., Muller, N. Z., & Yates, A. J. (2016). Are There Environmental Benefits from Driving Electric Vehicles? The Importance of Local Factors. American Economic Review, 106(12), 3700-3729.",
+    "Holland, S. P., Kotchen, M. J., Mansur, E. T., & Yates, A. J. (2022). Why marginal CO2 emissions are not decreasing for US electricity: Estimates and implications for climate policy. PNAS, 119(8), e2116632119.",
+    "US Environmental Protection Agency (2026). Clean Air Markets Program Data (CAMPD) 2025 Hourly Emissions Bulk Files.",
+    "US Energy Information Administration (2026). Hourly Electric Grid Monitor (Form EIA-930) 2025 Six-Month Balance Files."
+  ],
+  "primary_sources": {
+    "epa_campd_2025": {
+      "NY": {
+        "url": "https://api.epa.gov/easey/bulk-files/emissions/hourly/state/emissions-hourly-2025-ny.csv",
+        "state": "NY",
+        "etag": "W/\"f8f47bb7170e78688f19fe6919ce615c-85",
+        "last_modified": "Sat, 29 Aug 2026 08:07:53 GMT",
+        "uncompressed_bytes": 442207147,
+        "uncompressed_sha256": "a2d0cfba9466fc2347fec867fafd9bba8c39d5a1b821664e5e792901e6148f6a",
+        "total_unit_hour_rows": 2010528,
+        "operating_unit_hour_rows": 507873,
+        "unique_cems_units": 234,
+        "loaded_rows_missing_co2": 3925,
+        "annual_gross_load_twh": 67.3749,
+        "annual_co2_m_short_tons": 32.9683,
+        "annual_so2_short_tons": 2121.86,
+        "annual_nox_short_tons": 10739.12
+      },
+      "CA": {
+        "url": "https://api.epa.gov/easey/bulk-files/emissions/hourly/state/emissions-hourly-2025-ca.csv",
+        "state": "CA",
+        "etag": "1416c8a53347a554bd21530209d1bf94-83",
+        "last_modified": "Thu, 23 Jul 2026 08:01:39 GMT",
+        "uncompressed_bytes": 430393670,
+        "uncompressed_sha256": "5d003b00538192e127ce02773ba5a78e92d378ac11fef6cb31394a714dcb300f",
+        "total_unit_hour_rows": 2102400,
+        "operating_unit_hour_rows": 426563,
+        "unique_cems_units": 240,
+        "loaded_rows_missing_co2": 0,
+        "annual_gross_load_twh": 63.5235,
+        "annual_co2_m_short_tons": 27.9572,
+        "annual_so2_short_tons": 139.82,
+        "annual_nox_short_tons": 1984.18
+      },
+      "TX": {
+        "url": "https://api.epa.gov/easey/bulk-files/emissions/hourly/state/emissions-hourly-2025-tx.csv",
+        "state": "TX",
+        "etag": "e698520af17d4c513c297fb8720bbab0-167",
+        "last_modified": "Sat, 23 May 2026 08:03:21 GMT",
+        "uncompressed_bytes": 874492152,
+        "uncompressed_sha256": "e36f03343d8006fb1b80efb5f09d9be3ba1e839ac91335888961f67b1efaa591",
+        "total_unit_hour_rows": 3742704,
+        "operating_unit_hour_rows": 1719284,
+        "unique_cems_units": 428,
+        "loaded_rows_missing_co2": 14664,
+        "annual_gross_load_twh": 346.4557,
+        "annual_co2_m_short_tons": 213.3688,
+        "annual_so2_short_tons": 109445.93,
+        "annual_nox_short_tons": 89306.38
+      },
+      "WV": {
+        "url": "https://api.epa.gov/easey/bulk-files/emissions/hourly/state/emissions-hourly-2025-wv.csv",
+        "state": "WV",
+        "etag": "cb546814ebc2b40f73137e5a890447bd-21",
+        "last_modified": "Thu, 12 Feb 2026 09:32:32 GMT",
+        "uncompressed_bytes": 110066910,
+        "uncompressed_sha256": "89d4995e018e2241122caec0df1997f461098a10da054cef253c936fd3a68b59",
+        "total_unit_hour_rows": 429360,
+        "operating_unit_hour_rows": 160924,
+        "unique_cems_units": 54,
+        "loaded_rows_missing_co2": 0,
+        "annual_gross_load_twh": 52.9836,
+        "annual_co2_m_short_tons": 51.3372,
+        "annual_so2_short_tons": 38657.68,
+        "annual_nox_short_tons": 32924.79
+      }
+    },
+    "eia930_2025": {
+      "sources": {
+        "eia930_2025_h1": {
+          "url": "https://www.eia.gov/electricity/gridmonitor/sixMonthFiles/EIA930_BALANCE_2025_Jan_Jun.csv",
+          "etag": "806dbb5ef492dd1:0",
+          "last_modified": "Wed, 23 Dec 2026 15:43:35 GMT",
+          "bytes": 47565054,
+          "sha256": "fac4bb991dfa1dab3b4b35300ccab54ac99be13a40ce91954db8ddafb2816242"
+        },
+        "eia930_2025_h2": {
+          "url": "https://www.eia.gov/electricity/gridmonitor/sixMonthFiles/EIA930_BALANCE_2025_Jul_Dec.csv",
+          "etag": "80f44e62f492dd1:0",
+          "last_modified": "Wed, 23 Dec 2026 15:43:41 GMT",
+          "bytes": 48256021,
+          "sha256": "1146158b972439db7c7f4cc7d0491e07644ddbf244d03b8ecb44cb2c833d10f1"
+        }
+      },
+      "missing_or_repaired_hours": {
+        "NYIS": {
+          "demand_mwh": 2,
+          "net_gen_mwh": 0,
+          "interchange_mwh": 0
+        },
+        "CISO": {
+          "demand_mwh": 1,
+          "net_gen_mwh": 0,
+          "interchange_mwh": 48
+        },
+        "ERCO": {
+          "demand_mwh": 24,
+          "net_gen_mwh": 24,
+          "interchange_mwh": 48
+        }
+      },
+      "telemetry_glitches_repaired": {
+        "NYIS": [],
+        "CISO": [
+          {
+            "field": "demand_mwh",
+            "date_lst": "2025-07-31",
+            "hour_lst": 12,
+            "raw_mw": 11819.0,
+            "repaired_mw": 29883.5
+          }
+        ],
+        "ERCO": []
+      }
+    }
+  },
+  "outputs": {
+    "campd_hourly_csv": {
+      "path": "data/campd_hourly_2025.csv",
+      "bytes": 2684075,
+      "sha256": "11486fffd93d1866a70b8cff82571280dc2eaa78d95ef94e3996f7c42b118026",
+      "rows": 35040
+    },
+    "eia930_hourly_csv": {
+      "path": "data/eia930_hourly_2025.csv",
+      "bytes": 3085979,
+      "sha256": "573cb59c23404983d75263104b22f9a96a0dfa163b4d6754a32b72262fb9369d",
+      "rows": 26280
+    },
+    "campd_binary": {
+      "path": "data/mef_campd_2025.bin",
+      "bytes": 1124264,
+      "sha256": "7dabe52e8e08f0ce6cf51e4d7bda078eb834ebe6381805dc354b04a02cee57b5",
+      "R": 4,
+      "P": 3,
+      "D": 365,
+      "T": 8760,
+      "nw_lags": 48,
+      "w_days": 90,
+      "n_boot": 1000,
+      "seed": 20261224
+    },
+    "eia930_binary": {
+      "path": "data/mef_eia930_2025.bin",
+      "bytes": 843944,
+      "sha256": "8b934e363f1c3554a37878e8fbe1c51835330aa0e2166cef43a8a3cc7e78c57a",
+      "R": 3,
+      "P": 3,
+      "D": 365,
+      "T": 8760,
+      "nw_lags": 48,
+      "w_days": 90,
+      "n_boot": 1000,
+      "seed": 20261224
+    }
+  }
+}
