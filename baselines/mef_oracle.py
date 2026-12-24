@@ -8,7 +8,8 @@ Implements:
   3. Rolling-Window Hourly MEF Trajectory (`W_days` days) via O(1) prefix-summed
      cross-products over centered first differences.
   4. Day-Level 24-Hour Block Bootstrap (B reps, SplitMix64 PRNG) for 95% confidence
-     bands and Peak (16:00-20:00 LST) vs Off-Peak (00:00-05:00 LST) diurnal tests.
+     bands and Peak (16:00-20:59 LST) vs Off-Peak (00:00-05:59 LST) diurnal tests,
+     with single-day degenerate draw rejection/resampling and exact rejection counters.
   5. Independent `statsmodels.OLS(..., cov_type='HAC')` cross-verification helper.
 """
 
@@ -26,6 +27,8 @@ MEF_IN_MAGIC = 0x4D454653494C3031
 MEF_OUT_MAGIC = 0x4D45464F55543031
 MASK64 = 0xFFFFFFFFFFFFFFFF
 DEGEN_TOL = 1e-12
+MAX_BOOT_RETRIES = 1024
+OUT_HEADER_BYTES = 112
 
 
 def _splitmix64_next(state: int) -> tuple[int, int]:
@@ -88,14 +91,14 @@ def unpack_input(raw: bytes) -> dict[str, Any]:
 
 
 def unpack_output(raw: bytes) -> dict[str, Any]:
-    if len(raw) < 96:
+    if len(raw) < OUT_HEADER_BYTES:
         raise ValueError(f"Output buffer too small: {len(raw)} B")
     magic, R, P, D, L, W_days, B, N_win = struct.unpack_from("<8Q", raw, 0)
     if magic != MEF_OUT_MAGIC:
         raise ValueError(f"Bad output magic: {magic:#x}")
-    t0, t1, freq, elapsed_ns = struct.unpack_from("<4Q", raw, 64)
+    t0, t1, freq, elapsed_ns, boot_resampled, boot_degen_hours = struct.unpack_from("<6Q", raw, 64)
 
-    off = 96
+    off = OUT_HEADER_BYTES
     beta_fd = np.empty((R, P, 24), dtype=np.float64)
     se_fd_nw = np.empty((R, P, 24), dtype=np.float64)
     beta_fe = np.empty((R, P, 24), dtype=np.float64)
@@ -134,6 +137,8 @@ def unpack_output(raw: bytes) -> dict[str, Any]:
         "cntfrq_hz": int(freq),
         "elapsed_ns": int(elapsed_ns),
         "compute_ms": elapsed_ns / 1e6,
+        "boot_resampled_draws": int(boot_resampled),
+        "boot_degen_hours": int(boot_degen_hours),
         "beta_fd": beta_fd,
         "se_fd_nw": se_fd_nw,
         "beta_fe": beta_fe,
@@ -156,15 +161,13 @@ def _nw_hac_variance_1d(z: np.ndarray, L: int) -> float:
         w = 1.0 - lag * inv_lp1
         gamma = float(np.dot(z[lag:], z[:-lag]))
         meat += 2.0 * w * gamma
+    if not math.isfinite(meat):
+        raise ValueError("Non-finite HAC meat")
     return max(0.0, meat)
 
 
 def _nw_hac_hourly_24(scores: np.ndarray, L: int) -> np.ndarray:
-    """Exact Newey-West Bartlett HAC meat for 24-hour interacted slopes.
-
-    scores has shape (n_days, 24). Only lags that are multiples of 24 (lag = 24*k <= L)
-    align hour h with hour h across consecutive days.
-    """
+    """Exact Newey-West Bartlett HAC meat for 24-hour interacted slopes."""
     n_days = scores.shape[0]
     meat = np.sum(scores * scores, axis=0)
     max_k = min(L // 24, n_days - 1)
@@ -172,6 +175,8 @@ def _nw_hac_hourly_24(scores: np.ndarray, L: int) -> np.ndarray:
     for k in range(1, max_k + 1):
         w = 1.0 - (24.0 * k) * inv_lp1
         meat += 2.0 * w * np.sum(scores[k:] * scores[:-k], axis=0)
+    if not np.all(np.isfinite(meat)):
+        raise ValueError("Non-finite hourly HAC meat")
     return np.maximum(0.0, meat)
 
 
@@ -209,6 +214,8 @@ def run_mef_oracle(
     boot_hi95 = np.zeros((R, P, 24), dtype=np.float64)
     scalars = np.zeros((R, P, 10), dtype=np.float64)
     beta_roll = np.zeros((R, P, N_win, 24), dtype=np.float64)
+    boot_resampled_draws = 0
+    boot_degen_hours = 0
 
     inv_deff = 1.0 / D_eff
     inv_w = (1.0 / w_days) if w_days > 0 else 0.0
@@ -218,16 +225,16 @@ def run_mef_oracle(
     for r in range(R):
         g_flat = G_arr[r]
         g_2d = g_flat.reshape(D, 24)
-        # First differences on complete days d=1..D-1 (indices 24..T-1 minus 23..T-2)
         dg = (g_flat[24:] - g_flat[23:-1]).reshape(D_eff, 24)
         dg_mean = dg.mean(axis=0)
         xd = dg - dg_mean
         sxx_fd = np.sum(xd * xd, axis=0)
         scale_fd = np.sum(dg * dg, axis=0)
+        if not (np.all(np.isfinite(sxx_fd)) and np.all(np.isfinite(scale_fd))):
+            raise ValueError("Non-finite first-differenced regressor variance")
         if np.any(sxx_fd <= DEGEN_TOL * np.maximum(1.0, scale_fd)):
             raise ValueError("Degenerate first-differenced regressor variance")
 
-        # Hour x Month FE demeaning of G
         xg = np.empty_like(g_2d)
         for m in range(12):
             mask = m_arr == m
@@ -235,6 +242,8 @@ def run_mef_oracle(
                 xg[mask] = g_2d[mask] - g_2d[mask].mean(axis=0)
         sxx_fe = np.sum(xg * xg, axis=0)
         scale_fe = np.sum(g_2d * g_2d, axis=0)
+        if not (np.all(np.isfinite(sxx_fe)) and np.all(np.isfinite(scale_fe))):
+            raise ValueError("Non-finite FE regressor variance")
         if np.any(sxx_fe <= DEGEN_TOL * np.maximum(1.0, scale_fe)):
             raise ValueError("Degenerate FE regressor variance")
 
@@ -301,11 +310,13 @@ def run_mef_oracle(
                 raw_xy = pxy[w_days:] - pxy[:-w_days]
                 win_xx = raw_xx - (sx * sx) * inv_w
                 win_xy = raw_xy - (sx * sy) * inv_w
+                if not (np.all(np.isfinite(win_xx)) and np.all(np.isfinite(win_xy))):
+                    raise ValueError("Non-finite rolling window value")
                 if np.any(win_xx <= DEGEN_TOL * np.maximum(1.0, raw_xx)):
                     raise ValueError("Degenerate rolling window variance")
                 beta_roll[r, p] = win_xy / win_xx
 
-            # 4. Day-Level 24-Hour Block Bootstrap (SplitMix64 PRNG)
+            # 4. Day-Level 24-Hour Block Bootstrap (SplitMix64 PRNG, single-day draw rejection)
             peak_mean = float(np.mean(b_fd[16:21]))
             offpeak_mean = float(np.mean(b_fd[0:6]))
             peak_diff = peak_mean - offpeak_mean
@@ -320,9 +331,21 @@ def run_mef_oracle(
                 day_w = np.empty(D_eff, dtype=np.float64)
                 for b in range(n_boot):
                     day_w.fill(0.0)
-                    for _ in range(D_eff):
-                        state, rv = _splitmix64_next(state)
-                        day_w[rv % D_eff] += 1.0
+                    retries = 0
+                    while True:
+                        last_idx = 0
+                        for _ in range(D_eff):
+                            state, rv = _splitmix64_next(state)
+                            last_idx = rv % D_eff
+                            day_w[last_idx] += 1.0
+                        if day_w[last_idx] == D_eff:
+                            day_w[last_idx] = 0.0
+                            boot_resampled_draws += 1
+                            retries += 1
+                            if retries >= MAX_BOOT_RETRIES:
+                                raise ValueError("Exceeded bootstrap retry cap")
+                            continue
+                        break
                     sG = day_w @ xd
                     sE = day_w @ yd
                     sGG = day_w @ xd2
@@ -330,6 +353,7 @@ def run_mef_oracle(
                     den = sGG - (sG * sG) * inv_deff
                     num = sGE - (sG * sE) * inv_deff
                     safe = den > DEGEN_TOL * np.maximum(1.0, sGG)
+                    boot_degen_hours += int(np.sum(~safe))
                     b_star = np.where(safe, num / np.where(safe, den, 1.0), b_fd)
                     b_draws[:, b] = b_star
                     d_draws[b] = float(np.mean(b_star[16:21]) - np.mean(b_star[0:6]))
@@ -361,6 +385,11 @@ def run_mef_oracle(
                 dtype=np.float64,
             )
 
+    # Strict post-compute finiteness check on all output arrays
+    for arr in (beta_fd, se_fd_nw, beta_fe, se_fe_nw, boot_se, boot_lo95, boot_hi95, scalars, beta_roll):
+        if arr.size > 0 and not np.all(np.isfinite(arr)):
+            raise ValueError("Non-finite output detected after computation")
+
     t1_ns = time.perf_counter_ns()
     elapsed_ns = t1_ns - t0_ns
     return {
@@ -376,6 +405,8 @@ def run_mef_oracle(
         "cntfrq_hz": 1_000_000_000,
         "elapsed_ns": elapsed_ns,
         "compute_ms": elapsed_ns / 1e6,
+        "boot_resampled_draws": boot_resampled_draws,
+        "boot_degen_hours": boot_degen_hours,
         "beta_fd": beta_fd,
         "se_fd_nw": se_fd_nw,
         "beta_fe": beta_fe,
@@ -413,7 +444,6 @@ def verify_with_statsmodels(
         X_fd[m, 24 + h] = dg_flat[m]
     res_fd = sm.OLS(de_flat, X_fd).fit(cov_type="HAC", cov_kwds={"maxlags": nw_lags, "use_correction": False})
 
-    # Pooled FD OLS with 24 hour intercepts + 1 pooled slope
     X_fd_pool = np.zeros((T_fd, 25), dtype=np.float64)
     for h in range(24):
         X_fd_pool[hours_fd == h, h] = 1.0
@@ -422,7 +452,7 @@ def verify_with_statsmodels(
         cov_type="HAC", cov_kwds={"maxlags": nw_lags, "use_correction": False}
     )
 
-    # 2. Hour x Month FE Levels OLS + HAC (via FWL within-month-hour demeaning for exact numerical match)
+    # 2. Hour x Month FE Levels OLS + HAC
     T = 24 * D
     months_t = np.repeat(month_of_day, 24)
     hours_t = np.tile(np.arange(24), D)

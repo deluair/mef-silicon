@@ -1,9 +1,16 @@
 /* Matched NEON-C SIMD Baseline for mef-silicon (explicit arm_neon.h 128-bit FP64).
  * Compiled with: clang -O3 -mcpu=native -Wall -Wextra -Werror
  *
- * Implements the exact same algorithm, SplitMix64 day-block bootstrap, Newey-West HAC,
- * O(1) prefix-sum rolling windows, binary I/O, safety guards, and CNTVCT_EL0 timing
- * boundaries as dist/mef_arm64 and baselines/c/mef_c.c.
+ * Implements the EXACT SAME algorithm AND optimizations as dist/mef_arm64 for 100%
+ * apples-to-apples fairness:
+ *   - 0-udiv exact Barrett reduction for SplitMix64 day-block modulo
+ *   - 6 x 4-hour L1-resident (45.5 KiB/slice) packed layout + 3-rep x 4-hour
+ *     24-accumulator register-blocked NEON .2d bootstrap microkernel
+ *   - Single-day degenerate draw rejection + exact rejection counters
+ *   - Private immutable input buffering (zero mutable-mmap / SIGBUS)
+ *   - TOCTOU-safe output aliasing check (open without O_TRUNC, fstat, ftruncate)
+ *   - Post-compute finiteness guard (NaN / +/-Inf -> exit 12)
+ *   - Matched CNTVCT_EL0 timing boundaries
  */
 
 #include <arm_neon.h>
@@ -14,13 +21,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define MEF_IN_MAGIC  0x4D454653494C3031ULL
-#define MEF_OUT_MAGIC 0x4D45464F55543031ULL
-#define DEGEN_TOL     1e-12
+#define MEF_IN_MAGIC      0x4D454653494C3031ULL
+#define MEF_OUT_MAGIC     0x4D45464F55543031ULL
+#define DEGEN_TOL         1e-12
+#define OUT_HEADER_BYTES  112ULL
+#define MAX_INPUT_BYTES   (512ULL * 1024ULL * 1024ULL)
+#define MAX_BOOT_RETRIES  1024ULL
 
 static inline uint64_t read_cntfrq(void) {
     uint64_t v;
@@ -51,6 +60,13 @@ static inline uint64_t splitmix64_next(uint64_t *state) {
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
     return z ^ (z >> 31);
+}
+
+/* Exact 0-udiv Barrett reduction: bit-identical to x % d for all uint64_t x and d >= 1 */
+static inline uint64_t barrett_mod(uint64_t x, uint64_t d, uint64_t M) {
+    uint64_t q = (uint64_t)(((__uint128_t)x * (__uint128_t)M) >> 64);
+    uint64_t rem = x - q * d;
+    return (rem >= d) ? (rem - d) : rem;
 }
 
 static inline double neon_dot_f64(const double *a, const double *b, uint64_t n) {
@@ -107,6 +123,21 @@ static void heapsort_f64(double *a, uint64_t n) {
     }
 }
 
+static int read_all(int fd, void *buf, size_t len) {
+    uint8_t *p = (uint8_t *)buf;
+    size_t rem = len;
+    while (rem > 0) {
+        ssize_t r = read(fd, p, rem);
+        if (r <= 0) {
+            if (r < 0 && errno == EINTR) continue;
+            return -1;
+        }
+        p += (size_t)r;
+        rem -= (size_t)r;
+    }
+    return 0;
+}
+
 static int write_all(int fd, const void *buf, size_t len) {
     const uint8_t *p = (const uint8_t *)buf;
     size_t rem = len;
@@ -135,25 +166,37 @@ int main(int argc, char **argv) {
         close(fd_in);
         return 2;
     }
+    if ((uint64_t)st_in.st_size > MAX_INPUT_BYTES) {
+        close(fd_in);
+        return 3;
+    }
     size_t in_size = (size_t)st_in.st_size;
 
     if (strcmp(in_path, out_path) == 0) {
         close(fd_in);
         return 4;
     }
-    struct stat st_out;
-    if (stat(out_path, &st_out) == 0) {
-        if (st_out.st_dev == st_in.st_dev && st_out.st_ino == st_in.st_ino) {
+    struct stat st_out_pre;
+    if (stat(out_path, &st_out_pre) == 0) {
+        if (st_out_pre.st_dev == st_in.st_dev && st_out_pre.st_ino == st_in.st_ino) {
             close(fd_in);
             return 4;
         }
     }
 
-    void *in_map = mmap(NULL, in_size, PROT_READ, MAP_PRIVATE, fd_in, 0);
+    uint8_t *in_buf = (uint8_t *)malloc(in_size);
+    if (!in_buf) {
+        close(fd_in);
+        return 6;
+    }
+    if (read_all(fd_in, in_buf, in_size) != 0) {
+        free(in_buf);
+        close(fd_in);
+        return 2;
+    }
     close(fd_in);
-    if (in_map == MAP_FAILED) return 2;
 
-    const uint64_t *hdr = (const uint64_t *)in_map;
+    const uint64_t *hdr = (const uint64_t *)in_buf;
     uint64_t magic = hdr[0];
     uint64_t R = hdr[1];
     uint64_t P = hdr[2];
@@ -164,48 +207,48 @@ int main(int argc, char **argv) {
     uint64_t seed = hdr[7];
 
     if (magic != MEF_IN_MAGIC || R < 1 || R > 64 || P < 1 || P > 8 || D < 4 || D > 4000 || B > 20000) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 3;
     }
     uint64_t T = 24ULL * D;
     uint64_t D_eff = D - 1ULL;
     uint64_t T_fd = 24ULL * D_eff;
     if (L >= T_fd) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 3;
     }
     if (W_days != 0 && (W_days < 2 || W_days > D_eff)) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 3;
     }
     uint64_t expected_size = 64ULL + 8ULL * D + 8ULL * R * T + 8ULL * R * P * T;
     if (expected_size != (uint64_t)in_size) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 3;
     }
 
-    const uint64_t *month_of_day = (const uint64_t *)((const uint8_t *)in_map + 64ULL);
+    const uint64_t *month_of_day = (const uint64_t *)(in_buf + 64ULL);
     for (uint64_t d = 0; d < D; ++d) {
         if (month_of_day[d] >= 12ULL) {
-            munmap(in_map, in_size);
+            free(in_buf);
             return 3;
         }
     }
 
-    const double *G_all = (const double *)((const uint8_t *)in_map + 64ULL + 8ULL * D);
+    const double *G_all = (const double *)(in_buf + 64ULL + 8ULL * D);
     const double *E_all = G_all + R * T;
 
     uint64_t total_floats = R * T + R * P * T;
     for (uint64_t i = 0; i < total_floats; ++i) {
         if (!is_strictly_finite_f64(G_all[i])) {
-            munmap(in_map, in_size);
+            free(in_buf);
             return 11;
         }
     }
 
     uint64_t N_win = (W_days > 0) ? (D_eff - W_days + 1ULL) : 0ULL;
     uint64_t per_rp_doubles = 7ULL * 24ULL + 10ULL + N_win * 24ULL;
-    size_t out_size = (size_t)(96ULL + 8ULL * R * P * per_rp_doubles);
+    size_t out_size = (size_t)(OUT_HEADER_BYTES + 8ULL * R * P * per_rp_doubles);
 
     uint8_t *out_buf = (uint8_t *)calloc(1, out_size);
     double *dg = (double *)malloc((size_t)(T_fd * sizeof(double)));
@@ -222,14 +265,21 @@ int main(int argc, char **argv) {
     double *py = (double *)malloc((size_t)((D_eff + 1ULL) * 24ULL * sizeof(double)));
     double *pxx = (double *)malloc((size_t)((D_eff + 1ULL) * 24ULL * sizeof(double)));
     double *pxy = (double *)malloc((size_t)((D_eff + 1ULL) * 24ULL * sizeof(double)));
-    uint32_t *day_w = (uint32_t *)malloc((size_t)(D_eff * sizeof(uint32_t)));
+    double *boot_pack = (double *)malloc((size_t)(6ULL * D_eff * 16ULL * sizeof(double)));
+    uint64_t *w_cnt0 = (uint64_t *)malloc((size_t)(D_eff * sizeof(uint64_t)));
+    uint64_t *w_cnt1 = (uint64_t *)malloc((size_t)(D_eff * sizeof(uint64_t)));
+    uint64_t *w_cnt2 = (uint64_t *)malloc((size_t)(D_eff * sizeof(uint64_t)));
+    double *w_f64_0 = (double *)malloc((size_t)(D_eff * sizeof(double)));
+    double *w_f64_1 = (double *)malloc((size_t)(D_eff * sizeof(double)));
+    double *w_f64_2 = (double *)malloc((size_t)(D_eff * sizeof(double)));
     double *boot_beta = (B > 0) ? (double *)malloc((size_t)(24ULL * B * sizeof(double))) : NULL;
     double *boot_diff = (B > 0) ? (double *)malloc((size_t)(B * sizeof(double))) : NULL;
 
     if (!out_buf || !dg || !xd || !xd2 || !yd || !xdy || !scores_fd || !z_pool ||
-        !xg || !ye || !scores_fe || !px || !py || !pxx || !pxy || !day_w ||
+        !xg || !ye || !scores_fe || !px || !py || !pxx || !pxy || !boot_pack ||
+        !w_cnt0 || !w_cnt1 || !w_cnt2 || !w_f64_0 || !w_f64_1 || !w_f64_2 ||
         (B > 0 && (!boot_beta || !boot_diff))) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 6;
     }
 
@@ -243,11 +293,14 @@ int main(int argc, char **argv) {
     float64x2_t v_inv_w = vdupq_n_f64(inv_w);
     uint64_t idx_lo = (B > 0) ? (25ULL * (B - 1ULL)) / 1000ULL : 0ULL;
     uint64_t idx_hi = (B > 0) ? (975ULL * (B - 1ULL)) / 1000ULL : 0ULL;
+    uint64_t barrett_M = UINT64_MAX / D_eff;
+    uint64_t boot_resampled_draws = 0;
+    uint64_t boot_degen_hours = 0;
 
     uint64_t freq = read_cntfrq();
     uint64_t t0 = read_cntvct();
 
-    double *out_cursor = (double *)(out_buf + 96ULL);
+    double *out_cursor = (double *)(out_buf + OUT_HEADER_BYTES);
 
     for (uint64_t r = 0; r < R; ++r) {
         const double *g = G_all + r * T;
@@ -292,7 +345,10 @@ int main(int argc, char **argv) {
         double sxx_fd_pool = 0.0;
         for (int h = 0; h < 24; ++h) {
             double sc = scale_fd[h] > 1.0 ? scale_fd[h] : 1.0;
-            if (sxx_fd[h] <= DEGEN_TOL * sc) return 12;
+            if (!is_strictly_finite_f64(sxx_fd[h]) || !is_strictly_finite_f64(sc) ||
+                sxx_fd[h] <= DEGEN_TOL * sc) {
+                return 12;
+            }
             sxx_fd_pool += sxx_fd[h];
         }
 
@@ -333,7 +389,10 @@ int main(int argc, char **argv) {
         double sxx_fe_pool = 0.0;
         for (int h = 0; h < 24; ++h) {
             double sc = scale_fe[h] > 1.0 ? scale_fe[h] : 1.0;
-            if (sxx_fe[h] <= DEGEN_TOL * sc) return 12;
+            if (!is_strictly_finite_f64(sxx_fe[h]) || !is_strictly_finite_f64(sc) ||
+                sxx_fe[h] <= DEGEN_TOL * sc) {
+                return 12;
+            }
             sxx_fe_pool += sxx_fe[h];
         }
 
@@ -575,7 +634,9 @@ int main(int argc, char **argv) {
                         float64x2_t num = vfmsq_f64(rxy, vmulq_f64(sx, sy), v_inv_w);
                         double d0 = vgetq_lane_f64(den, 0), d1 = vgetq_lane_f64(den, 1);
                         double rx0 = vgetq_lane_f64(rxx, 0), rx1 = vgetq_lane_f64(rxx, 1);
-                        if (d0 <= DEGEN_TOL * (rx0 > 1.0 ? rx0 : 1.0) ||
+                        if (!is_strictly_finite_f64(d0) || !is_strictly_finite_f64(d1) ||
+                            !is_strictly_finite_f64(rx0) || !is_strictly_finite_f64(rx1) ||
+                            d0 <= DEGEN_TOL * (rx0 > 1.0 ? rx0 : 1.0) ||
                             d1 <= DEGEN_TOL * (rx1 > 1.0 ? rx1 : 1.0)) {
                             return 12;
                         }
@@ -584,7 +645,7 @@ int main(int argc, char **argv) {
                 }
             }
 
-            /* 4. Day-Level 24-Hour Block Bootstrap with NEON .2d accumulation */
+            /* 4. Matched 3-Rep x 4-Hour L1-Resident NEON Bootstrap + 0-UDIV Barrett Modulo */
             double peak_mean = 0.0;
             for (int h = 16; h <= 20; ++h) peak_mean += beta_fd[h];
             peak_mean *= 0.2;
@@ -595,45 +656,153 @@ int main(int argc, char **argv) {
 
             double diff_se = 0.0, diff_lo = 0.0, diff_hi = 0.0;
             if (B > 0) {
-                uint64_t state = seed;
-                for (uint64_t b = 0; b < B; ++b) {
-                    memset(day_w, 0, (size_t)(D_eff * sizeof(uint32_t)));
-                    for (uint64_t k = 0; k < D_eff; ++k) {
-                        uint64_t idx = splitmix64_next(&state) % D_eff;
-                        day_w[idx]++;
-                    }
-                    double sG[24], sE[24], sGG[24], sGE[24];
-                    memset(sG, 0, sizeof(sG));
-                    memset(sE, 0, sizeof(sE));
-                    memset(sGG, 0, sizeof(sGG));
-                    memset(sGE, 0, sizeof(sGE));
+                /* Pack (xd, yd, xd2, xdy) into 6 L1-resident 4-hour slices (128 B/day = 45.5 KiB/slice) */
+                double *bp = boot_pack;
+                for (int sl = 0; sl < 6; ++sl) {
+                    int h0 = sl * 4;
                     for (uint64_t d = 0; d < D_eff; ++d) {
-                        uint32_t wc = day_w[d];
-                        if (wc == 0) continue;
-                        float64x2_t vw = vdupq_n_f64((double)wc);
-                        const double *r_xd = xd + d * 24ULL;
-                        const double *r_yd = yd + d * 24ULL;
-                        const double *r_xd2 = xd2 + d * 24ULL;
-                        const double *r_xdy = xdy + d * 24ULL;
-                        for (int h = 0; h < 24; h += 2) {
-                            vst1q_f64(sG + h, vfmaq_f64(vld1q_f64(sG + h), vw, vld1q_f64(r_xd + h)));
-                            vst1q_f64(sE + h, vfmaq_f64(vld1q_f64(sE + h), vw, vld1q_f64(r_yd + h)));
-                            vst1q_f64(sGG + h, vfmaq_f64(vld1q_f64(sGG + h), vw, vld1q_f64(r_xd2 + h)));
-                            vst1q_f64(sGE + h, vfmaq_f64(vld1q_f64(sGE + h), vw, vld1q_f64(r_xdy + h)));
+                        const double *rx = xd + d * 24ULL + h0;
+                        const double *ry = yd + d * 24ULL + h0;
+                        const double *r2 = xd2 + d * 24ULL + h0;
+                        const double *rxy = xdy + d * 24ULL + h0;
+                        vst1q_f64(bp + 0, vld1q_f64(rx + 0));
+                        vst1q_f64(bp + 2, vld1q_f64(rx + 2));
+                        vst1q_f64(bp + 4, vld1q_f64(ry + 0));
+                        vst1q_f64(bp + 6, vld1q_f64(ry + 2));
+                        vst1q_f64(bp + 8, vld1q_f64(r2 + 0));
+                        vst1q_f64(bp + 10, vld1q_f64(r2 + 2));
+                        vst1q_f64(bp + 12, vld1q_f64(rxy + 0));
+                        vst1q_f64(bp + 14, vld1q_f64(rxy + 2));
+                        bp += 16;
+                    }
+                }
+
+                uint64_t *w_cnts[3] = {w_cnt0, w_cnt1, w_cnt2};
+                double *w_f64s[3] = {w_f64_0, w_f64_1, w_f64_2};
+                uint64_t state = seed;
+
+                for (uint64_t b_base = 0; b_base < B; b_base += 3) {
+                    uint64_t batch_cnt = (B - b_base < 3) ? (B - b_base) : 3ULL;
+                    for (uint64_t slot = 0; slot < 3; ++slot) {
+                        if (slot < batch_cnt) {
+                            uint64_t *wc = w_cnts[slot];
+                            memset(wc, 0, (size_t)(D_eff * sizeof(uint64_t)));
+                            uint64_t retries = 0;
+                            for (;;) {
+                                uint64_t last_idx = 0;
+                                for (uint64_t k = 0; k < D_eff; ++k) {
+                                    last_idx = barrett_mod(splitmix64_next(&state), D_eff, barrett_M);
+                                    wc[last_idx]++;
+                                }
+                                if (wc[last_idx] == D_eff) {
+                                    wc[last_idx] = 0;
+                                    boot_resampled_draws++;
+                                    retries++;
+                                    if (retries >= MAX_BOOT_RETRIES) return 12;
+                                    continue;
+                                }
+                                break;
+                            }
+                            double *wf = w_f64s[slot];
+                            for (uint64_t d = 0; d < D_eff; ++d) wf[d] = (double)wc[d];
+                        } else {
+                            memset(w_f64s[slot], 0, (size_t)(D_eff * sizeof(double)));
                         }
                     }
-                    double pk = 0.0, op = 0.0;
-                    for (int h = 0; h < 24; ++h) {
-                        double den = sGG[h] - (sG[h] * sG[h]) * inv_deff;
-                        double sc = sGG[h] > 1.0 ? sGG[h] : 1.0;
-                        double bstar = (den > DEGEN_TOL * sc)
-                                           ? ((sGE[h] - (sG[h] * sE[h]) * inv_deff) / den)
-                                           : beta_fd[h];
-                        boot_beta[(uint64_t)h * B + b] = bstar;
-                        if (h >= 16 && h <= 20) pk += bstar;
-                        if (h <= 5) op += bstar;
+
+                    double pk[3] = {0.0, 0.0, 0.0};
+                    double op[3] = {0.0, 0.0, 0.0};
+                    const double *slice_ptr = boot_pack;
+
+                    for (int sl = 0; sl < 6; ++sl) {
+                        float64x2_t g0_0 = vdupq_n_f64(0.0), g0_1 = vdupq_n_f64(0.0);
+                        float64x2_t e0_0 = vdupq_n_f64(0.0), e0_1 = vdupq_n_f64(0.0);
+                        float64x2_t gg0_0 = vdupq_n_f64(0.0), gg0_1 = vdupq_n_f64(0.0);
+                        float64x2_t ge0_0 = vdupq_n_f64(0.0), ge0_1 = vdupq_n_f64(0.0);
+
+                        float64x2_t g1_0 = vdupq_n_f64(0.0), g1_1 = vdupq_n_f64(0.0);
+                        float64x2_t e1_0 = vdupq_n_f64(0.0), e1_1 = vdupq_n_f64(0.0);
+                        float64x2_t gg1_0 = vdupq_n_f64(0.0), gg1_1 = vdupq_n_f64(0.0);
+                        float64x2_t ge1_0 = vdupq_n_f64(0.0), ge1_1 = vdupq_n_f64(0.0);
+
+                        float64x2_t g2_0 = vdupq_n_f64(0.0), g2_1 = vdupq_n_f64(0.0);
+                        float64x2_t e2_0 = vdupq_n_f64(0.0), e2_1 = vdupq_n_f64(0.0);
+                        float64x2_t gg2_0 = vdupq_n_f64(0.0), gg2_1 = vdupq_n_f64(0.0);
+                        float64x2_t ge2_0 = vdupq_n_f64(0.0), ge2_1 = vdupq_n_f64(0.0);
+
+                        for (uint64_t d = 0; d < D_eff; ++d) {
+                            float64x2_t w0 = vdupq_n_f64(w_f64_0[d]);
+                            float64x2_t w1 = vdupq_n_f64(w_f64_1[d]);
+                            float64x2_t w2 = vdupq_n_f64(w_f64_2[d]);
+
+                            float64x2_t vx0 = vld1q_f64(slice_ptr + 0);
+                            float64x2_t vx1 = vld1q_f64(slice_ptr + 2);
+                            float64x2_t vy0 = vld1q_f64(slice_ptr + 4);
+                            float64x2_t vy1 = vld1q_f64(slice_ptr + 6);
+                            g0_0 = vfmaq_f64(g0_0, vx0, w0); g0_1 = vfmaq_f64(g0_1, vx1, w0);
+                            g1_0 = vfmaq_f64(g1_0, vx0, w1); g1_1 = vfmaq_f64(g1_1, vx1, w1);
+                            g2_0 = vfmaq_f64(g2_0, vx0, w2); g2_1 = vfmaq_f64(g2_1, vx1, w2);
+                            e0_0 = vfmaq_f64(e0_0, vy0, w0); e0_1 = vfmaq_f64(e0_1, vy1, w0);
+                            e1_0 = vfmaq_f64(e1_0, vy0, w1); e1_1 = vfmaq_f64(e1_1, vy1, w1);
+                            e2_0 = vfmaq_f64(e2_0, vy0, w2); e2_1 = vfmaq_f64(e2_1, vy1, w2);
+
+                            float64x2_t v20 = vld1q_f64(slice_ptr + 8);
+                            float64x2_t v21 = vld1q_f64(slice_ptr + 10);
+                            float64x2_t vxy0 = vld1q_f64(slice_ptr + 12);
+                            float64x2_t vxy1 = vld1q_f64(slice_ptr + 14);
+                            slice_ptr += 16;
+                            gg0_0 = vfmaq_f64(gg0_0, v20, w0); gg0_1 = vfmaq_f64(gg0_1, v21, w0);
+                            gg1_0 = vfmaq_f64(gg1_0, v20, w1); gg1_1 = vfmaq_f64(gg1_1, v21, w1);
+                            gg2_0 = vfmaq_f64(gg2_0, v20, w2); gg2_1 = vfmaq_f64(gg2_1, v21, w2);
+                            ge0_0 = vfmaq_f64(ge0_0, vxy0, w0); ge0_1 = vfmaq_f64(ge0_1, vxy1, w0);
+                            ge1_0 = vfmaq_f64(ge1_0, vxy0, w1); ge1_1 = vfmaq_f64(ge1_1, vxy1, w1);
+                            ge2_0 = vfmaq_f64(ge2_0, vxy0, w2); ge2_1 = vfmaq_f64(ge2_1, vxy1, w2);
+                        }
+
+                        double acc[3][16];
+                        vst1q_f64(acc[0] + 0, g0_0); vst1q_f64(acc[0] + 2, g0_1);
+                        vst1q_f64(acc[0] + 4, e0_0); vst1q_f64(acc[0] + 6, e0_1);
+                        vst1q_f64(acc[0] + 8, gg0_0); vst1q_f64(acc[0] + 10, gg0_1);
+                        vst1q_f64(acc[0] + 12, ge0_0); vst1q_f64(acc[0] + 14, ge0_1);
+
+                        vst1q_f64(acc[1] + 0, g1_0); vst1q_f64(acc[1] + 2, g1_1);
+                        vst1q_f64(acc[1] + 4, e1_0); vst1q_f64(acc[1] + 6, e1_1);
+                        vst1q_f64(acc[1] + 8, gg1_0); vst1q_f64(acc[1] + 10, gg1_1);
+                        vst1q_f64(acc[1] + 12, ge1_0); vst1q_f64(acc[1] + 14, ge1_1);
+
+                        vst1q_f64(acc[2] + 0, g2_0); vst1q_f64(acc[2] + 2, g2_1);
+                        vst1q_f64(acc[2] + 4, e2_0); vst1q_f64(acc[2] + 6, e2_1);
+                        vst1q_f64(acc[2] + 8, gg2_0); vst1q_f64(acc[2] + 10, gg2_1);
+                        vst1q_f64(acc[2] + 12, ge2_0); vst1q_f64(acc[2] + 14, ge2_1);
+
+                        int h0 = sl * 4;
+                        for (uint64_t ri = 0; ri < batch_cnt; ++ri) {
+                            uint64_t b_idx = b_base + ri;
+                            for (int j = 0; j < 4; ++j) {
+                                int h = h0 + j;
+                                double sG = acc[ri][j];
+                                double sE = acc[ri][4 + j];
+                                double sGG = acc[ri][8 + j];
+                                double sGE = acc[ri][12 + j];
+                                double den = sGG - (sG * sG) * inv_deff;
+                                double sc = sGG > 1.0 ? sGG : 1.0;
+                                double bstar;
+                                if (den > DEGEN_TOL * sc) {
+                                    bstar = (sGE - (sG * sE) * inv_deff) / den;
+                                } else {
+                                    bstar = beta_fd[h];
+                                    boot_degen_hours++;
+                                }
+                                boot_beta[(uint64_t)h * B + b_idx] = bstar;
+                                if (h >= 16 && h <= 20) pk[ri] += bstar;
+                                if (h <= 5) op[ri] += bstar;
+                            }
+                        }
                     }
-                    boot_diff[b] = pk * 0.2 - op / 6.0;
+
+                    for (uint64_t ri = 0; ri < batch_cnt; ++ri) {
+                        boot_diff[b_base + ri] = pk[ri] * 0.2 - op[ri] / 6.0;
+                    }
                 }
 
                 for (int h = 0; h < 24; ++h) {
@@ -695,14 +864,43 @@ int main(int argc, char **argv) {
     ohdr[9] = t1;
     ohdr[10] = freq;
     ohdr[11] = elapsed_ns;
+    ohdr[12] = boot_resampled_draws;
+    ohdr[13] = boot_degen_hours;
 
-    int fd_out = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd_out < 0) return 4;
+    /* Strict post-compute finiteness guard across ALL output doubles (NaN / +/-Inf -> exit 12) */
+    const double *out_doubles = (const double *)(out_buf + OUT_HEADER_BYTES);
+    uint64_t n_out_doubles = (uint64_t)(out_size - OUT_HEADER_BYTES) / 8ULL;
+    for (uint64_t i = 0; i < n_out_doubles; ++i) {
+        if (!is_strictly_finite_f64(out_doubles[i])) {
+            free(in_buf);
+            return 12;
+        }
+    }
+
+    /* TOCTOU-safe output writer: open WITHOUT O_TRUNC, fstat alias check, ftruncate(0), write */
+    int fd_out = open(out_path, O_WRONLY | O_CREAT, 0644);
+    if (fd_out < 0) {
+        free(in_buf);
+        return 4;
+    }
+    struct stat st_out;
+    if (fstat(fd_out, &st_out) != 0 ||
+        (st_out.st_dev == st_in.st_dev && st_out.st_ino == st_in.st_ino)) {
+        close(fd_out);
+        free(in_buf);
+        return 4;
+    }
+    if (ftruncate(fd_out, 0) != 0) {
+        close(fd_out);
+        free(in_buf);
+        return 5;
+    }
     if (write_all(fd_out, out_buf, out_size) != 0) {
         close(fd_out);
+        free(in_buf);
         return 5;
     }
     close(fd_out);
-    munmap(in_map, in_size);
+    free(in_buf);
     return 0;
 }

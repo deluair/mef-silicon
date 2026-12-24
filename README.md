@@ -4,7 +4,7 @@
 
 **Hourly Marginal Emissions Factors ($\text{CO}_2$, $\text{SO}_2$, $\text{NO}_x$), Exact Newey-West Bartlett HAC Standard Errors, $O(1)$ Prefix-Summed 90-Day Rolling Trajectories & Day-Level Block Bootstrap in Raw Hand-Emitted Apple Silicon ARM64 + NEON Machine Code.**
 
-Zero C compiler, zero assembler, zero linker, zero `libc`/`libm` imports: `silicon/build_mef.py` emits raw 32-bit little-endian AArch64 + 128-bit FP64 NEON `.2d` instruction words directly into a signed **16,630-byte** macOS Mach-O executable (`dist/mef_arm64`) using direct XNU kernel traps (`svc #0x80`). Following Graff Zivin, Kotchen & Mansur (2014, *JEBO*) and Holland, Mansur, Muller & Yates (2016, *AER*; 2022, *PNAS*), it estimates 2025 hourly marginal emissions across major US power markets directly from primary-source US EPA CAMPD and US EIA-930 records.
+Zero C compiler, zero assembler, zero linker, zero `libc`/`libm` imports: `silicon/build_mef.py` emits raw 32-bit little-endian AArch64 + 128-bit FP64 NEON `.2d` instruction words directly into a signed **16,630-byte** macOS Mach-O executable (`dist/mef_arm64`) using direct XNU kernel traps (`svc #0x80`). Building on the reduced-form hourly marginal-emissions framework of Graff Zivin, Kotchen & Mansur (2014, *JEBO*), Holland, Mansur, Muller & Yates (2016, *AER*), and Holland, Kotchen, Mansur & Yates (2022, *PNAS*), it estimates 2025 hourly marginal emissions across major US power markets directly from primary-source US EPA CAMPD and US EIA-930 records.
 
 ---
 
@@ -14,18 +14,22 @@ Zero C compiler, zero assembler, zero linker, zero `libc`/`libm` imports: `silic
 
 ### Primary-Source Dataset Provenance (2025 Full Year, Newest Annual Vintage)
 
-All datasets are built directly from US Federal Government public-domain primary sources (vintage checked `2026-12-24`; 2026 full-year EPA CAMPD state files are not yet published). Every derived panel and binary input is SHA-256 pinned in `data/manifest.json` and enforced read-only by default via `python3 scripts/fetch_data.py --verify`.
+All datasets are built directly from US Federal Government public-domain primary sources (vintage checked `2026-12-24`; 2026 full-year EPA CAMPD state files are not yet published). Every derived panel and all six raw primary-source SHA-256 digests are pinned in `data/manifest.json` and enforced fail-closed (read-only by default) via `python3 scripts/fetch_data.py --verify`.
 
-1. **US EPA Clean Air Markets Program Data (CAMPD) — 2025 Annual Bulk Hourly CEMS Emissions (`1.857 GB` raw unit-hour CSVs, `956` unique CEMS units):**
-   - `NY` (`emissions-hourly-2025-ny.csv`, `442.2 MB`, `234` units, `67.37 TWh` gross load, `32.97 Mt CO₂`, `2,121.9 t SO₂`, `10,739.1 t NOx`)
-   - `CA` (`emissions-hourly-2025-ca.csv`, `430.4 MB`, `240` units, `63.52 TWh` gross load, `27.96 Mt CO₂`, `139.8 t SO₂`, `1,984.2 t NOx`)
-   - `TX` (`emissions-hourly-2025-tx.csv`, `874.5 MB`, `428` units, `346.46 TWh` gross load, `213.37 Mt CO₂`, `109,445.9 t SO₂`, `89,306.4 t NOx`)
-   - `WV` (`emissions-hourly-2025-wv.csv`, `110.1 MB`, `54` units, `52.98 TWh` gross load, `51.34 Mt CO₂`, `38,657.7 t SO₂`, `32,924.8 t NOx`)
-   - **Unit Conversions (Exact):** $\text{CO}_2\text{ (lbs)} = \text{CO}_2\text{ Mass (short tons)} \times 2{,}000.0$; $\text{SO}_2$ and $\text{NO}_x$ are reported directly in stack-measured `lbs`; hourly `Gross Load (MW)` integrated over 1 hour gives `MWh`. To convert any reported `lbs/MWh` MEF to metric `kg/MWh`, multiply by `0.45359237`.
+1. **US EPA Clean Air Markets Program Data (CAMPD) — 2025 Annual Bulk Hourly CEMS Emissions (`1.857 GB` raw unit-hour CSVs, `956` unique CEMS units, state-level footprints):**
+   - **Exact Hourly Energy & Mass Conversions:** Following EPA CAMPD's hourly bulk-file specification, unit-hour electrical energy is $\text{Gross Load (MWh)} = \text{Gross Load (MW)} \times \text{Operating Time (hr)}$ (accounting for partial-hour startups and shutdowns). $\text{CO}_2\text{ (lbs)} = \text{CO}_2\text{ Mass (short tons)} \times 2{,}000.0$ (`1 US short ton = 0.90718474 metric tonnes`); $\text{SO}_2$ and $\text{NO}_x$ are reported directly in stack-measured `lbs`. Multiply any reported `lbs/MWh` MEF by `0.45359237` for metric `kg/MWh`.
+   - **Clean Stack-Matched Unit-Hours (`campd_hourly_2025.csv`, `mef_campd_2025.bin`):** To ensure numerator and denominator span identical CEMS unit-hours, Panel 1 retains unit-hours with both positive energy ($\text{Gross Load} \times \text{Operating Time} > 0$) and positive monitored $\text{CO}_2$ mass. Both all-row state totals and excluded unmatched rows (`18,589` loaded unit-hours with blank $\text{CO}_2$, plus `0.27%–2.91%` of state $\text{CO}_2$ emitted during zero-load hours) are logged explicitly in `data/manifest.json`:
+     - `NY` (`442.2 MB`, `234` units): all rows `67.14 TWh`, `32.97M short tons` (`29.91 Mt`) $\text{CO}_2$, `2,121.9 short tons` (`1,924.9 t`) $\text{SO}_2$, `10,739.1 short tons` (`9,742.4 t`) $\text{NO}_x$; stack-matched `67.10 TWh`, `32.01M short tons` (`29.04 Mt`) $\text{CO}_2$ (excludes `3,925` loaded rows with blank $\text{CO}_2$ and `32,675` zero-load $\text{CO}_2$ rows = `2.91%` of state $\text{CO}_2$).
+     - `CA` (`430.4 MB`, `240` units): all rows `62.98 TWh`, `27.96M short tons` (`25.36 Mt`) $\text{CO}_2$, `139.8 short tons` (`126.8 t`) $\text{SO}_2$, `1,984.2 short tons` (`1,800.0 t`) $\text{NO}_x$; stack-matched `62.98 TWh`, `27.88M short tons` (`25.29 Mt`) $\text{CO}_2$ (excludes `0` blank-$\text{CO}_2$ loaded rows and `20,712` zero-load $\text{CO}_2$ rows = `0.27%`).
+     - `TX` (`874.5 MB`, `428` units): all rows `345.23 TWh`, `213.37M short tons` (`193.56 Mt`) $\text{CO}_2$, `109,445.9 short tons` (`99,287.7 t`) $\text{SO}_2$, `89,306.4 short tons` (`81,017.4 t`) $\text{NO}_x$; stack-matched `344.71 TWh`, `211.16M short tons` (`191.56 Mt`) $\text{CO}_2$ (excludes `14,664` loaded rows with blank $\text{CO}_2$ and `44,136` zero-load $\text{CO}_2$ rows = `1.03%`).
+     - `WV` (`110.1 MB`, `54` units): all rows `52.88 TWh`, `51.34M short tons` (`46.57 Mt`) $\text{CO}_2$, `38,657.7 short tons` (`35,069.7 t`) $\text{SO}_2$, `32,924.8 short tons` (`29,868.9 t`) $\text{NO}_x$; stack-matched `52.88 TWh`, `50.24M short tons` (`45.58 Mt`) $\text{CO}_2$ (excludes `0` blank-$\text{CO}_2$ loaded rows and `20,374` zero-load $\text{CO}_2$ rows = `2.13%`).
 2. **US EIA Hourly Electric Grid Monitor (Form EIA-930, 2025 Six-Month Balance Files, last modified `2026-12-23`):**
-   - `EIA930_BALANCE_2025_Jan_Jun.csv` (`47.57 MB`) & `EIA930_BALANCE_2025_Jul_Dec.csv` (`48.26 MB`) for the three single-state ISO balancing authorities (`NYIS`, `CISO`, `ERCO`).
-   - **Exact UTC $\to$ LST Alignment:** EPA CAMPD timestamps are Local Standard Time (LST) year-round with zero Daylight Saving Time transitions (`365 × 24 = 8,760` hours). EIA-930 `UTC Time at End of Hour` is shifted by `-1h` (hour-beginning) plus each BA's fixed LST offset (`NYIS = UTC-5 EST`, `CISO = UTC-8 PST`, `ERCO = UTC-6 CST`), verified by peak lag-0 correlation (`+0.929` on `ERCO` net load vs CAMPD fossil load; `+0.905` on `NYIS` net generation).
-   - **Transparent Telemetry Hygiene:** Three isolated EIA-930 demand telemetry dropouts (`NYIS` `2025-01-15` hours 17–18 reporting `0 MW`, and `CISO` `2025-07-31` hour 12 dropping `29,881 -> 11,819 -> 29,886 MW`) plus 24 missing hours in `ERCO` are linearly interpolated and logged explicitly in `data/manifest.json`.
+   - `EIA930_BALANCE_2025_Jan_Jun.csv` (`47.57 MB`) & `EIA930_BALANCE_2025_Jul_Dec.csv` (`48.26 MB`) for balancing authorities `NYIS`, `CISO`, and `ERCO` (paired in Panel 2 with all-row state CEMS emissions from `NY`, `CA`, and `TX`).
+   - **Exact UTC $\to$ LST Alignment & CISO Clock Correction:** EPA CAMPD reports Local Standard Time (LST) year-round with no DST shift (`365 × 24 = 8,760` hours). EIA-930 `UTC Time at End of Hour` is shifted by `-1h` (hour-beginning) plus each BA's fixed LST offset (`NYIS = UTC-5 EST`, `CISO = UTC-8 PST`, `ERCO = UTC-6 CST`). In raw 2025 EIA-930 records for `CISO`, timestamps from `2025-01-01` through `2025-12-02 19:00 UTC` carried an upstream `+1h` clock shift that EIA/CAISO corrected starting at `2025-12-02 20:00 UTC`. Shifting those `8,049` `CISO` rows by `-1h` aligns all **36/36** BA × month pairs strictly at **lag 0** (automated test in `tests/test_parity.py`; annual lag-0 `corr(Δnet_load, Δcampd_load)`: `NYIS = +0.8543`, `CISO = +0.8023`, `ERCO = +0.9375`).
+   - **Complete Telemetry Repair Log (Every Timestamp in `data/manifest.json`):**
+     - `NYIS`: `2` missing/zero demand hours (`2025-01-15` hours `17–18` EST) linearly interpolated.
+     - `CISO`: `1` isolated `>45%` demand glitch (`2025-07-31` hour `11` PST: `11,819 -> 29,883.5 MW`), `1` realignment gap (`2025-12-02` hour `10` PST across demand, net generation, interchange, solar, and wind created by the upstream clock jump), plus `48` missing interchange hours (`2025-03-07/08` and `2025-10-31/11-01`) linearly interpolated.
+     - `ERCO`: `24` full-day missing telemetry hours (`2025-12-05` hours `00–23` CST) across demand, net generation, solar, and wind—all interpolated rather than left as zero wind/solar—plus `48` missing interchange hours (`2025-12-04/05`) linearly interpolated.
 3. **Citations:**
    - Graff Zivin, J. S., Kotchen, M. J., & Mansur, E. T. (2014). *Spatial and temporal heterogeneity of marginal emissions: Implications for electric cars and other electricity-shifting policies.* Journal of Economic Behavior & Organization, 107, 248–268.
    - Holland, S. P., Mansur, E. T., Muller, N. Z., & Yates, A. J. (2016). *Are There Environmental Benefits from Driving Electric Vehicles? The Importance of Local Factors.* American Economic Review, 106(12), 3700–3729.
@@ -33,95 +37,103 @@ All datasets are built directly from US Federal Government public-domain primary
 
 ### Empirical 2025 Marginal Emissions Factors (`dist/mef_arm64`, `L = 48`h NW HAC, `B = 1,000` Day-Block Bootstrap)
 
-#### Panel 1: EPA CAMPD Stack-Matched Fossil Gross-Load MEFs (`lbs / MWh`, 4 Regions × 3 Pollutants)
+#### Panel 1: State-Level EPA CAMPD Stack-Matched Fossil Gross-Load MEFs (`lbs / MWh`, `gl * opt`, 4 States × 3 Pollutants)
 
-| Region | Pollutant | Pooled FD MEF (±NW-48 SE) | Pooled Hr×Mo FE MEF (±NW-48 SE) | Evening Peak (16–20h) | Off-Peak (00–05h) | Peak − Off-Peak [95% Boot CI] | Min Hour | Max Hour |
+Evening Peak averages the 5 hourly bins `h = 16..20` (`16:00–20:59 LST`); Off-Peak averages the 6 hourly bins `h = 0..5` (`00:00–05:59 LST`).
+
+| State Footprint | Pollutant | Pooled FD MEF (±NW-48 SE) | Pooled Hr×Mo FE MEF (±NW-48 SE) | Evening Peak (`16:00–20:59`) | Off-Peak (`00:00–05:59`) | Peak − Off-Peak [95% Boot CI] | Min Hour | Max Hour |
 |---|---|---:|---:|---:|---:|---|---:|---:|
-| **`NY`** (NYISO) | **$\text{CO}_2$** | **933.2** (±10.1) | 1,087.1 (±19.6) | 955.5 | 856.3 | **+99.2** [+69.9, +130.8] | 812.2 (h04) | 1,013.6 (h19) |
-| **`NY`** (NYISO) | **$\text{SO}_2$** | **0.108** (±0.025) | 0.278 (±0.060) | 0.202 | 0.093 | **+0.110** [+0.009, +0.211] | 0.035 (h04) | 0.362 (h18) |
-| **`NY`** (NYISO) | **$\text{NO}_x$** | **0.496** (±0.023) | 0.626 (±0.037) | 0.600 | 0.321 | **+0.279** [+0.203, +0.353] | 0.185 (h04) | 0.781 (h19) |
-| **`CA`** (CAISO) | **$\text{CO}_2$** | **833.4** (±3.5) | 848.8 (±3.3) | 809.7 | 780.2 | **+29.5** [+9.1, +50.1] | 734.2 (h17) | 930.7 (h21) |
-| **`CA`** (CAISO) | **$\text{SO}_2$** | **0.004** (±0.000) | 0.004 (±0.000) | 0.004 | 0.004 | +0.000 [+0.000, +0.000] | 0.004 (h02) | 0.005 (h23) |
-| **`CA`** (CAISO) | **$\text{NO}_x$** | **0.034** (±0.004) | 0.050 (±0.001) | -0.003 | 0.040 | **-0.043** [-0.065, -0.020] | -0.039 (h16) | 0.131 (h11) |
-| **`TX`** (ERCOT) | **$\text{CO}_2$** | **1,123.2** (±4.3) | 1,112.1 (±8.7) | 1,125.0 | 1,142.0 | -17.0 [-41.2, +7.2] | 997.8 (h16) | 1,232.6 (h19) |
-| **`TX`** (ERCOT) | **$\text{SO}_2$** | **0.757** (±0.030) | 0.563 (±0.044) | 0.714 | 1.096 | **-0.382** [-0.581, -0.189] | 0.348 (h09) | 1.536 (h03) |
-| **`TX`** (ERCOT) | **$\text{NO}_x$** | **0.591** (±0.013) | 0.593 (±0.021) | 0.630 | 0.614 | +0.015 [-0.033, +0.066] | 0.380 (h16) | 0.844 (h20) |
-| **`WV`** (PJM-WV) | **$\text{CO}_2$** | **1,690.8** (±8.9) | 1,859.1 (±11.7) | 1,677.7 | 1,690.8 | -13.1 [-54.6, +30.6] | 1,597.0 (h12) | 1,749.4 (h23) |
-| **`WV`** (PJM-WV) | **$\text{SO}_2$** | **1.999** (±0.070) | 1.509 (±0.077) | 1.997 | 1.906 | +0.091 [-0.423, +0.608] | 1.257 (h06) | 2.726 (h22) |
-| **`WV`** (PJM-WV) | **$\text{NO}_x$** | **1.397** (±0.035) | 1.276 (±0.029) | 1.373 | 1.400 | -0.027 [-0.230, +0.172] | 0.945 (h08) | 1.755 (h07) |
+| **`NY`** State CEMS | **$\text{CO}_2$** | **936.6** (±10.2) | 1,080.6 (±19.6) | 959.5 | 869.8 | **+89.6** [+60.6, +121.3] | 817.3 (h04) | 1,004.7 (h19) |
+| **`NY`** State CEMS | **$\text{SO}_2$** | **0.108** (±0.025) | 0.273 (±0.059) | 0.209 | 0.096 | **+0.113** [+0.007, +0.217] | 0.042 (h04) | 0.351 (h18) |
+| **`NY`** State CEMS | **$\text{NO}_x$** | **0.483** (±0.023) | 0.611 (±0.037) | 0.599 | 0.321 | **+0.279** [+0.200, +0.357] | 0.197 (h04) | 0.775 (h19) |
+| **`CA`** State CEMS | **$\text{CO}_2$** | **815.0** (±4.1) | 854.0 (±3.5) | 813.3 | 801.3 | +12.1 [-6.0, +28.8] | 737.0 (h17) | 938.1 (h20) |
+| **`CA`** State CEMS | **$\text{SO}_2$** | **0.004216** (±0.000028) | 0.004385 (±0.000037) | 0.004222 | 0.004100 | +0.000122 [-0.000082, +0.000320] | 0.003774 (h02) | 0.004642 (h12) |
+| **`CA`** State CEMS | **$\text{NO}_x$** | **0.028** (±0.004) | 0.050 (±0.001) | -0.009 | 0.038 | **-0.047** [-0.067, -0.026] | -0.043 (h16) | 0.133 (h11) |
+| **`TX`** State CEMS | **$\text{CO}_2$** | **1,135.4** (±4.8) | 1,122.5 (±9.2) | 1,129.5 | 1,184.7 | **-55.2** [-75.9, -32.4] | 1,044.9 (h16) | 1,228.9 (h05) |
+| **`TX`** State CEMS | **$\text{SO}_2$** | **0.767** (±0.031) | 0.578 (±0.043) | 0.710 | 1.145 | **-0.435** [-0.634, -0.234] | 0.337 (h09) | 1.517 (h03) |
+| **`TX`** State CEMS | **$\text{NO}_x$** | **0.565** (±0.012) | 0.579 (±0.020) | 0.540 | 0.626 | **-0.085** [-0.132, -0.037] | 0.371 (h16) | 0.753 (h22) |
+| **`WV`** State CEMS | **$\text{CO}_2$** | **1,712.3** (±5.5) | 1,849.6 (±8.0) | 1,679.8 | 1,743.9 | **-64.1** [-90.0, -40.2] | 1,646.8 (h20) | 1,782.4 (h01) |
+| **`WV`** State CEMS | **$\text{SO}_2$** | **2.005** (±0.071) | 1.468 (±0.071) | 2.023 | 1.927 | +0.096 [-0.349, +0.594] | 1.362 (h06) | 2.728 (h22) |
+| **`WV`** State CEMS | **$\text{NO}_x$** | **1.353** (±0.033) | 1.261 (±0.026) | 1.317 | 1.418 | -0.101 [-0.302, +0.109] | 0.874 (h08) | 1.704 (h04) |
 
-- **Spatial & Diurnal Economics:** Appalachian coal-heavy `WV` sits at **1,690.8 lbs $\text{CO}_2$/MWh** (`766.9 kg/MWh`) and **1.999 lbs $\text{SO}_2$/MWh**—more than **2×** California's fossil thermal margin (**833.4 lbs $\text{CO}_2$/MWh**, near-zero **0.004 lbs $\text{SO}_2$/MWh**). In `NY`, evening peak ramps dispatch older combustion-turbine and dual-fuel oil peakers, pushing marginal $\text{CO}_2$ up **+99.2 lbs/MWh** (`95% CI [+69.9, +130.8]`) and marginal $\text{NO}_x$ up **+0.279 lbs/MWh** (`+87%`) relative to overnight combined-cycle baseload. In `TX`, residual coal units respond more heavily during overnight hours, raising off-peak marginal $\text{SO}_2$ to **1.096 lbs/MWh** vs **0.714** at evening peak (`-0.382`, `95% CI [-0.581, -0.189]`).
+- **Empirical Spatial & Diurnal Patterns:** West Virginia's stack-matched fossil margin stands at **1,712.3 lbs $\text{CO}_2$/MWh** (`776.7 kg/MWh`) and **2.005 lbs $\text{SO}_2$/MWh**—more than **2.1×** California's fossil thermal margin (**815.0 lbs $\text{CO}_2$/MWh**, **0.004216 lbs $\text{SO}_2$/MWh**). Diurnal differentials diverge sharply across states once partial-hour operating time (`gl * opt`) is properly applied: `NY` exhibits a statistically positive evening-peak premium (**+89.6 lbs $\text{CO}_2$/MWh**, `+0.113 lbs SO₂/MWh`, `+0.279 lbs NOx/MWh`), `CA` shows no statistically significant $\text{CO}_2$ peak–off-peak spread (`+12.1 [-6.0, +28.8]`), whereas `TX` (**-55.2 lbs $\text{CO}_2$/MWh**, `-0.435 lbs SO₂/MWh`) and `WV` (**-64.1 lbs $\text{CO}_2$/MWh**) exhibit significantly higher marginal $\text{CO}_2$ intensity during overnight off-peak hours (`00:00–05:59 LST`) than during evening peak (`16:00–20:59 LST`). (Unit-level fuel/technology decomposition is outside the aggregate hourly CEMS panel.)
 
-#### Panel 2: EIA-930 System-Demand Margin vs CAMPD Fossil-Only Margin (`CO₂ lbs / MWh`)
+#### Panel 2: State CEMS Emissions Regressed on BA-Level EIA-930 System Demand (`CO₂ lbs / MWh`)
 
-| Balancing Authority | CAMPD Fossil Gross Load (FD) | EIA-930 System Demand (FD, ±NW-48 SE) | EIA-930 System Demand (Hr×Mo FE, ±NW-48 SE) | Structural Driver of Gap |
+Note: Panel 2 pairs **state-level** total EPA CAMPD $\text{CO}_2$ emissions (`NY`, `CA`, `TX`) with **balancing-authority-level** EIA-930 system demand (`NYIS`, `CISO`, `ERCO`). These are reduced-form in-state emissions slopes per MWh of BA demand change—not interconnection-wide causal MEFs (cf. Graff Zivin et al. 2014; Holland et al. 2022)—because state borders and BA footprints do not coincide identically (e.g., non-ERCOT Texas plants in SPP/MISO/WECC account for roughly ~9% of TX CEMS $\text{CO}_2$, and municipal California utilities such as LADWP/SMUD outside CAISO account for roughly ~12.6% of CA CEMS $\text{CO}_2$) and cross-border interchange is not allocated to out-of-state stacks.
+
+| State CEMS / BA Demand Pair | State CAMPD Fossil Load (FD) | BA EIA-930 Demand (FD, ±NW-48 SE) | BA EIA-930 Demand (Hr×Mo FE, ±NW-48 SE) | Directly Measured EIA-930 Series Context (2025) |
 |---|---:|---:|---:|---|
-| **`NYIS`** (New York) | 933.2 (±10.1) | **687.9** (±17.3) | **914.7** (±26.7) | ~25% of 1-hour ramps absorbed by Quebec/Ontario hydro imports, PJM ties & pumped storage |
-| **`CISO`** (California) | 833.4 (±3.5) | **147.2** (±12.7) | **770.7** (±45.2) | 10+ GW utility battery dispatch, midday solar (`5.67 GW` avg) & WECC imports absorb 1-hour ramps; day-to-day FE levels recover thermal gas margin |
-| **`ERCO`** (Texas) | 1,123.2 (±4.3) | **881.4** (±26.1) | **1,019.8** (±83.8) | Near-isolated grid: ~21% gap reflects wind (`13.11 GW` avg), solar (`7.70 GW` avg), batteries & parasitic gross-vs-net load |
+| **`NY` / `NYIS`** | 936.6 (±10.2) | **687.9** (±17.3) | **914.7** (±26.7) | Mean demand `17.31 GW`, wind `0.80 GW`; non-fossil/interchange share & footprint gap attenuate 1-hour FD slope relative to Hr×Mo FE levels |
+| **`CA` / `CISO`** | 815.0 (±4.1) | **102.6** (±13.8) | **766.0** (±45.1) | Mean demand `25.57 GW`, solar `5.67 GW` annual (`14.08 GW` midday `11:00–14:59 PST`), wind `2.26 GW`; strong non-CEMS & interchange cushioning on 1-hour FD vs day-to-day FE levels |
+| **`TX` / `ERCO`** | 1,135.4 (±4.8) | **881.4** (±26.1) | **1,019.8** (±83.8) | Mean demand `55.70 GW`, wind `13.14 GW` annual, solar `7.70 GW` annual (`19.97 GW` midday `11:00–14:59 CST`); near-isolated BA with ~9% out-of-BA TX plants & gross-vs-net load gap |
 
 ---
 
 ## Estimator & Raw ARM64+NEON Architecture
 
 1. **First-Differenced Hourly & Pooled MEF (`dE_t = α_h + β_h dG_t + u_t`):**
-   - Exact FWL hour-demeaned slopes over all `D_eff = D - 1 = 364` complete 24-hour calendar days (`8,736` hours/region), matching `statsmodels.OLS(dE, X).fit(cov_type="HAC", cov_kwds={"maxlags": 48, "use_correction": False})` to **`3.24e-11` max relative error**.
+   - Exact FWL hour-demeaned slopes over all `D_eff = D - 1 = 364` complete 24-hour calendar days (`8,736` hours/region), independently cross-verified across **all 12 CAMPD `(state, pollutant)` pairs** (hourly + pooled FD and FE, `L = 48`h NW HAC) against `statsmodels.OLS(..., cov_type="HAC", cov_kwds={"maxlags": 48, "use_correction": False})` to **`1.48e-13`** max relative error on FD and **`8.31e-11`** max relative error on full 312-column FE (recorded per pair in `data/benchmark_results.json`).
    - Exact Newey-West Bartlett HAC standard errors (`L = 48` hours): 24-hour interacted slopes exploit orthogonal hour blocks (non-zero autocovariances at day multiples `24k <= L`), while pooled all-hours slopes run a 4-wide unrolled NEON `fmla.2d` dot-product kernel across every hourly lag `ℓ = 1..L`.
 2. **Hour × Month × Region Fixed-Effects Levels MEF (`E_t = μ_{m,h} + β_h G_t + ε_t`):**
    - Vectorized 288-cell (`12 months × 24 hours`) demeaning over all `8,760` hours/region plus exact 48-hour Newey-West HAC SEs.
 3. **$O(1)$ Rolling-Window MEF Trajectory (`W_days = 90` days, `275` overlapping windows × `24` hours):**
    - Builds four 24-hour prefix-sum arrays (`P_x, P_y, P_xx, P_xy`) over globally centered first differences (`xd, yd`) via NEON `fadd.2d`, then evaluates every rolling window slope in **$O(1)$** using NEON `fsub.2d` / `fmls.2d` / `fdiv.2d` with per-window scale-aware singularity checks.
 4. **3-Rep × 4-Hour GEMM-Style L1-Resident Day-Block Bootstrap (`B = 1,000`, SplitMix64 PRNG):**
-   - Resamples complete 24-hour calendar days to preserve intra-day diurnal covariance for 95% confidence bands and Peak (`16:00–20:00 LST`) vs Off-Peak (`00:00–05:00 LST`) difference tests.
-   - **Zero-`UDIV` Exact Barrett Reduction:** Replaces `4.37M` hardware `udiv` stalls in `splitmix64() % D_eff` with a precomputed exact 64-bit reciprocal `M = floor((2^64 - 1) / D_eff)` using 4 pipelined instructions (`umulh` + `msub` + `subs` + `csel`)—100% bit-exact for every 64-bit integer.
-   - **24-Accumulator Register-Resident NEON Microkernel:** Packs `(xd, yd, xd2, xdy)` into six `46.6 KiB` L1-resident 4-hour slices and sweeps 3 bootstrap reps simultaneously using 31 of 32 NEON registers (`v0..v23` accumulators, `v24..v26` weights, `v27..v30` load staging), tripling arithmetic intensity per cache line loaded.
+   - Resamples complete 24-hour calendar days to preserve intra-day diurnal covariance for 95% confidence bands and Peak (`16:00–20:59 LST`) vs Off-Peak (`00:00–05:59 LST`) difference tests.
+   - **Single-Day Degenerate Draw Rejection & Exact Counters:** Any resample that draws only 1 distinct day (`day_w[last_idx] == D_eff`, which occurs with probability $1/9$ at the permitted minimum `D = 4`) is rejected and redrawn rather than collapsing onto the point estimate; both `boot_resampled_draws` and residual `boot_degen_hours` are reported in the 112-byte output header (verified identically across all 4 engines; both equal `0` on all 2025 empirical panels).
+   - **Zero-`UDIV` Exact Barrett Reduction:** Replaces hardware `udiv` stalls in `splitmix64() % D_eff` with a precomputed exact 64-bit reciprocal `M = floor((2^64 - 1) / D_eff)` using 4 pipelined instructions (`umulh` + `msub` + `subs` + `csel`)—100% bit-exact for every 64-bit integer.
+   - **24-Accumulator Register-Resident NEON Microkernel:** Packs `(xd, yd, xd2, xdy)` into six **`45.5 KiB`** (`364 × 128 B = 46,592 B`) L1-resident 4-hour slices and sweeps 3 bootstrap reps simultaneously using 31 of 32 NEON registers (`v0..v23` accumulators, `v24..v26` weights, `v27..v30` load staging). **Both optimizations (Barrett reduction + 3-rep × 4-hour packed microkernel) are ported identically into `baselines/c/mef_c_simd.c` for a 100% apples-to-apples comparison.**
+5. **Hardened Systems Safety (Matched Across ARM64, NEON-C & Scalar-C):**
+   - **Private Immutable Input Buffering:** Full input payload is read via `read()` into private anonymous memory (`MAP_PRIVATE | MAP_ANON` / `malloc`) before validating header dimensions, `month_of_day`, or finiteness—eliminating mutable-`mmap` TOCTOU bounds invalidation and `SIGBUS`.
+   - **TOCTOU-Safe Output Aliasing Protection:** Output is opened **without** `O_TRUNC` (`O_WRONLY | O_CREAT`), checked via `fstat64(fd_out)` against the input's `(st_dev, st_ino)` (closing and exiting `4` on any match), and only then truncated via `ftruncate(fd_out, 0)` before writing.
+   - **Post-Compute Finiteness Guard:** Every output FP64 word is scanned for IEEE-754 exponent `0x7FF` (`NaN` / `±Inf`, e.g., from finite-input overflow like `1.79e308`) before writing—exiting deterministically with code `12` across all three compiled binaries.
 
 ### Binary Properties & Disassembly Proof (`otool -tvj dist/mef_arm64`)
 
-- **Total Size:** **16,630 bytes** (`6,880 B` `__text` = `1,720` AArch64 instructions, `40 B` `__const` rodata, inline SHA-256 ad-hoc `LC_CODE_SIGNATURE`).
-- **SIMD & Syscalls:** **142** genuine 128-bit NEON `.2d`/`.16b` instructions, **29** direct XNU `svc #0x80` traps (`open`, `fstat64`, `stat64`, `lseek`, `mmap`, `write`, `close`, `exit`), **0** undefined symbols (`nm -u` empty), **0** Darwin `x18` references, **0** reg-31/SP/XZR/WZR violations.
+- **Total Size:** **16,630 bytes** (`7,504 B` `__text` = `1,876` AArch64 instructions, `40 B` `__const` rodata, inline SHA-256 ad-hoc `LC_CODE_SIGNATURE`).
+- **SIMD & Syscalls:** **142** genuine 128-bit NEON `.2d`/`.16b` instructions, **49** direct XNU `svc #0x80` traps (`open`, `fstat64`, `stat64`, `lseek`, `read`, `mmap`, `ftruncate`, `write`, `close`, `exit`), **0** undefined symbols (`nm -u` empty), **0** Darwin `x18` references, **0** reg-31/SP/XZR/WZR violations across an exhaustive instruction-by-instruction audit.
 - **Dynamic Linking Note:** `LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib` is included solely because macOS `dyld` mandates it on main executables; `nm -u dist/mef_arm64` exits 0 with empty output (zero libc/libm symbols imported or called).
 
 | Address | Machine Word | Assembly | Kernel Role |
 |---|---|---|---|
-| `0x100001444` | `d53be000` | `mrs x0, CNTFRQ_EL0` | Read live hardware counter frequency (`24 MHz` / `1 GHz`) |
-| `0x100001450` | `d53be041` | `mrs x1, CNTVCT_EL0` | Architectural timer start (preceded by `isb`) |
-| `0x100001840` | `4e64cc40` | `fmla.2d v0, v2, v4` | 4-wide unrolled NEON Newey-West lagged score dot product |
-| `0x100001854` | `7e70d800` | `faddp.2d d0, v0` | Pairwise horizontal lane reduction |
-| `0x10000237c` | `4eeccd04` | `fmls.2d v4, v8, v12` | $O(1)$ prefix-sum rolling denominator `rxx - sx^2 / W` |
-| `0x1000023b4` | `6e64fcc6` | `fdiv.2d v6, v6, v4` | Vectorized rolling 90-day MEF slope |
-| `0x100002598` | `9bd17cc7` | `umulh x7, x6, x17` | Exact 0-`udiv` Barrett SplitMix64 day-index modulo |
-| `0x100002818` | `4e78cf60` | `fmla.2d v0, v27, v24` | 3-rep × 4-hour L1-resident bootstrap microkernel (rep 0) |
-| `0x100002820` | `4e79cf68` | `fmla.2d v8, v27, v25` | 3-rep × 4-hour L1-resident bootstrap microkernel (rep 1) |
-| `0x100002828` | `4e7acf70` | `fmla.2d v16, v27, v26` | 3-rep × 4-hour L1-resident bootstrap microkernel (rep 2) |
+| `0x100001460` | `d53be000` | `mrs x0, CNTFRQ_EL0` | Read live hardware counter frequency (`24 MHz` / `1 GHz`) |
+| `0x10000146c` | `d53be041` | `mrs x1, CNTVCT_EL0` | Architectural timer start (preceded by `isb`) |
+| `0x100001a18` | `4e64cc40` | `fmla.2d v0, v2, v4` | 4-wide unrolled NEON Newey-West lagged score dot product |
+| `0x100001a2c` | `7e70d800` | `faddp.2d d0, v0` | Pairwise horizontal lane reduction |
+| `0x100002554` | `4eeccd04` | `fmls.2d v4, v8, v12` | $O(1)$ prefix-sum rolling denominator `rxx - sx^2 / W` |
+| `0x10000258c` | `6e64fcc6` | `fdiv.2d v6, v6, v4` | Vectorized rolling 90-day MEF slope |
+| `0x100002774` | `9bd17cc7` | `umulh x7, x6, x17` | Exact 0-`udiv` Barrett SplitMix64 day-index modulo |
+| `0x100002a80` | `4e78cf60` | `fmla.2d v0, v27, v24` | 3-rep × 4-hour L1-resident bootstrap microkernel (rep 0) |
+| `0x100002a88` | `4e79cf68` | `fmla.2d v8, v27, v25` | 3-rep × 4-hour L1-resident bootstrap microkernel (rep 1) |
+| `0x100002a90` | `4e7acf70` | `fmla.2d v16, v27, v26` | 3-rep × 4-hour L1-resident bootstrap microkernel (rep 2) |
 
 ---
 
 ## Verified Parity & Matched-Workload Benchmarks
 
 - **Host:** Apple M5 (`arm64`, 10-core, `macOS 27.3.1`, `Apple clang version 21.0.0`, Python `3.14.4`, NumPy `2.5.5`, statsmodels `0.15.0`, single-threaded BLAS pinned via `VECLIB_MAXIMUM_THREADS=1`).
-- **Matched Timer Boundaries & Live `CNTFRQ_EL0`:** All compiled engines measure compute-only wall time inside identical `isb` + `CNTVCT_EL0` guards (file I/O, aliasing/finiteness validation, and `mmap`/`malloc` stay outside the timer), converting ticks via overflow-safe `(ticks / freq) * 1e9 + ((ticks % freq) * 1e9) / freq`. Live `CNTFRQ_EL0` is recorded per binary in `data/benchmark_results.json` (`24,000,000 Hz` for `dist/mef_arm64` targeting macOS 14+ `LC_BUILD_VERSION`, `1,000,000,000 Hz` for host-SDK Clang binaries).
-- **Interleaved Protocol:** 1 warmup + 9 interleaved trials (5 for `B = 2,000`) rotating engine order per trial; medians reported directly from `data/benchmark_results.json`.
+- **Matched Algorithm & Timer Boundaries:** All compiled engines run the exact same algorithm (including 0-`udiv` Barrett reduction and the 6-slice 3-rep × 4-hour NEON bootstrap microkernel in `mef_c_simd.c`) inside identical `isb` + `CNTVCT_EL0` compute-only boundaries, converting ticks via overflow-safe `(ticks / freq) * 1e9 + ((ticks % freq) * 1e9) / freq`. Live `CNTFRQ_EL0` is verified in `(24,000,000, 1,000,000,000)` Hz per binary in `data/benchmark_results.json`.
+- **Interleaved Protocol & Parity Classes:** 1 warmup + 9 interleaved trials (5 for `B = 2,000`) rotating engine order per trial; medians reported directly from `data/benchmark_results.json`. Parity classes are assigned strictly by measured relative error (`Class A`: `< 1e-12`, `Class B`: `< 1e-9`, `FAIL`: otherwise or any non-finite value).
 
-| Workload | Raw ARM64 NEON (`dist/mef_arm64`) | Clang NEON-C (`mef_c_simd`) | Clang Scalar-C (`mef_c`, no-vec) | Python NumPy (1-thr) | ARM64 vs NEON-C | ARM64 vs Scalar-C | ARM64 vs Python | Max Rel Err vs Oracle (vs NEON-C) | Parity Class |
+| Workload | Raw ARM64 NEON (`dist/mef_arm64`) | Matched NEON-C (`mef_c_simd`) | Clang Scalar-C (`mef_c`, no-vec) | Python NumPy (1-thr) | ARM64 vs Matched NEON-C | ARM64 vs Scalar-C | ARM64 vs Python | Max Rel Err vs Oracle (vs NEON-C) | Parity Class |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **CAMPD 2025 (`B=0`)** | 2.75 ms | **2.61 ms** | 8.88 ms | 5.52 ms | 0.95× | **3.23×** | 2.0× | `1.74e-14` (`1.74e-14`) | **A** |
-| **CAMPD 2025 Full (`B=1,000`)** | **36.00 ms** | 39.02 ms | 76.55 ms | 1,565.86 ms | **1.08×** | **2.13×** | **43.5×** | `3.16e-14` (`1.74e-14`) | **A** |
-| **EIA-930 2025 (`B=0`)** | 2.04 ms | **1.93 ms** | 6.57 ms | 4.19 ms | 0.95× | **3.22×** | 2.1× | `3.19e-11`\* (`1.02e-15`) | **B** |
-| **EIA-930 2025 Full (`B=1,000`)** | **28.75 ms** | 31.20 ms | 61.45 ms | 1,257.16 ms | **1.09×** | **2.14×** | **43.7×** | `3.19e-11`\* (`2.22e-15`) | **C** |
-| **CAMPD 2025 Stress (`B=2,000`)** | **75.99 ms** | 80.34 ms | 152.79 ms | 3,473.45 ms | **1.06×** | **2.01×** | **45.7×** | `1.32e-13` (`3.03e-14`) | **A** |
+| **CAMPD 2025 (`B=0`)** | 4.63 ms | **4.59 ms** | 14.64 ms | 12.80 ms | 0.99× | **3.16×** | **2.8×** | `9.43e-15` (`4.12e-15`) | **A** |
+| **CAMPD 2025 Full (`B=1,000`)** | 54.25 ms | **32.58 ms** | 106.60 ms | 1,991.02 ms | 0.60× | **1.96×** | **36.7×** | `1.91e-14` (`1.92e-14`) | **A** |
+| **EIA-930 2025 (`B=0`)** | 2.28 ms | **2.23 ms** | 7.30 ms | 4.46 ms | 0.98× | **3.20×** | **2.0×** | `3.19e-11`\* (`1.02e-15`) | **B** |
+| **EIA-930 2025 Full (`B=1,000`)** | 34.80 ms | **25.71 ms** | 74.86 ms | 1,564.20 ms | 0.74× | **2.15×** | **45.0×** | `3.19e-11`\* (`2.22e-15`) | **B** |
+| **CAMPD 2025 Stress (`B=2,000`)** | 99.65 ms | **86.33 ms** | 212.15 ms | 4,093.88 ms | 0.87× | **2.13×** | **41.1×** | `1.91e-14` (`1.92e-14`) | **A** |
 
-\*On `EIA-930`, `ARM64` matches both `NEON-C` and `Scalar-C` to `1.02e-15`–`2.22e-15` (machine epsilon); the `3.19e-11` difference against Python NumPy arises solely from pairwise vs sequential FP64 summation inside `np.cumsum` over large `10^{10}` MW² prefix-sum accumulators in `CISO`'s 90-day rolling windows.
+\*On `EIA-930`, `ARM64` matches both `NEON-C` and `Scalar-C` to `1.02e-15`–`2.22e-15` (machine epsilon). The `3.19e-11` difference against Python NumPy occurs specifically at **`ERCO` $\text{CO}_2$, rolling window index `118`, hour `06` (`06:00–06:59 CST`)**, arising solely from pairwise vs sequential FP64 summation inside `np.cumsum` over large `10^{10}` MW² prefix-sum accumulators.
 
 ---
 
 ## Scope, Limitations & Where We Lose
 
-- **Short-Run Dispatch Margin vs Long-Run Capacity Buildout:** Reduced-form hourly MEFs (Graff Zivin et al. 2014; Holland et al. 2016) identify the **short-run operating margin** (holding the existing fleet fixed). Large permanent load additions (e.g., multi-GW data centers, full-fleet EV adoption, or building electrification) induce **long-run capacity entry and retirement** (solar, wind, storage, gas turbines), which requires capacity-expansion or structural dispatch modeling rather than short-run hourly regressions.
-- **EPA CAMPD Small-Unit Coverage:** CEMS reporting under 40 CFR Part 75 covers fossil units $\ge 25\text{ MW}$ serving generators for sale. Small municipal peaking engines, behind-the-meter diesel backup generators, and non-emitting resources (nuclear, hydro, wind, solar, utility batteries) are absent from CAMPD's denominator.
-- **Gross vs Net Load & Interstate Imports/Exports:** EPA CAMPD reports **gross** generator load (including ~3–7% station parasitic load), whereas EIA-930 reports **net** balancing-authority demand and interchange. In heavily interconnected regions (`NYIS`, `CISO`) and multi-state RTOs (`PJM`), marginal demand changes are partly served by cross-border imports whose stack emissions occur outside the home state's CEMS footprint (causing in-state `EIA-930` regressions to understate total continental emissions whenever imports are fossil-backed). Conversely, `TX` (`ERCOT`) is electrically near-isolated, and `WV` is analyzed strictly on stack-matched CAMPD fossil generation rather than multi-state PJM system demand.
-- **Bootstrap Block Length:** Resampling complete 24-hour calendar days preserves intra-day diurnal correlation and cross-hour covariance for Peak vs Off-Peak tests, while assuming approximate independence across distinct calendar days (multi-day heatwaves or multi-day wind lulls exhibit serial correlation captured by the `L = 48`h Newey-West HAC SEs, whereas multi-day moving-block bootstraps are left as an extension).
-- **Where Clang NEON-C Beats Raw ARM64 (`B=0`):** On the lightweight non-bootstrap pass (`B = 0`, ~`2–3 ms`), Clang `-O3` NEON-C edges out `dist/mef_arm64` by **~5%** (`2.61 ms` vs `2.75 ms` on CAMPD; `1.93 ms` vs `2.04 ms` on EIA-930) due to aggressive loop unrolling across the small fixed 24-hour setup and prefix-sum passes. Once the day-block bootstrap dominates (`B >= 1,000`), `dist/mef_arm64`'s 3-rep × 4-hour L1-resident NEON microkernel + 0-`udiv` Barrett SplitMix64 beats Clang NEON-C by **1.06×–1.09×**, Clang Scalar-C by **2.01×–2.14×**, and single-threaded Python NumPy by **43.5×–45.7×**.
+- **Where Matched Clang `-O3` NEON-C Beats Raw ARM64 (`0.60×–0.99×`):** Once the exact same Barrett reduction and 3-rep × 4-hour packed microkernel are ported to `baselines/c/mef_c_simd.c`, Apple Clang 21 (`-O3 -mcpu=native`) matches raw ARM64 at `B = 0` (`0.98×–0.99×`) and beats `dist/mef_arm64` by `1.15×–1.67×` (`0.60×–0.87×`) on the bootstrap workloads (`B = 1,000–2,000`), thanks to compiler instruction scheduling, indexed-lane FMA (`fmla.2d Vd, Vn, Vm.d[lane]`), and loop unrolling across the weight loads and heapsort. Meanwhile, the standalone zero-libc `16.6 KiB` raw ARM64 Mach-O still beats Clang Scalar-C by **1.96×–3.20×** and single-threaded Python NumPy by **36.7×–45.0×** on full bootstrap runs with exact FP64 parity.
+- **Short-Run Dispatch Margin vs Long-Run Capacity Buildout:** Reduced-form hourly MEFs (Graff Zivin et al. 2014; Holland et al. 2016) identify the **short-run operating margin** (holding the existing fleet fixed). Large permanent load additions induce **long-run capacity entry and retirement**, which requires capacity-expansion or structural dispatch modeling rather than short-run hourly regressions.
+- **State vs BA Footprints & Interstate Imports:** EPA CAMPD reports state-level **gross** generator load for fossil units $\ge 25\text{ MW}$ under 40 CFR Part 75 (excluding non-emitting resources and small units), whereas EIA-930 reports balancing-authority **net** system demand and interchange. In Panel 2, state CEMS boundaries do not exactly match BA boundaries (roughly ~9% of TX CEMS $\text{CO}_2$ sits outside ERCOT and ~12.6% of CA CEMS $\text{CO}_2$ sits outside CAISO), and cross-border import emissions occur outside the home state's CEMS footprint; Graff Zivin et al. (2014) and Holland et al. (2022) instead estimate interconnection-level models.
+- **Bootstrap Block Length:** Resampling complete 24-hour calendar days preserves intra-day diurnal covariance for Peak vs Off-Peak tests while assuming approximate independence across distinct calendar days (multi-day autocorrelation is captured by the `L = 48`h Newey-West HAC SEs).
 - **Platform:** `dist/mef_arm64` is a macOS Apple Silicon (AArch64 Darwin) Mach-O binary. Linux and x86_64 users can compile the portable `baselines/c/mef_c.c` (`#if defined(__aarch64__)` guarded) or run `baselines/mef_oracle.py`.
 
 ---
@@ -133,9 +145,9 @@ bash scripts/verify.sh
 ```
 
 `scripts/verify.sh` runs 100% locally (zero GitHub-hosted CI minutes, zero hardcoded user paths):
-1. Read-only SHA-256 verification of `data/manifest.json` (`scripts/fetch_data.py --verify`), byte-identical rebuild check of `dist/mef_arm64`, and clean `-Wall -Wextra -Werror` builds of `mef_c` and `mef_c_simd`.
-2. Binary hygiene (`<= 65,536 B`, `nm -u` empty, valid `codesign -vvv`, `>= 100` NEON ops, `0` Darwin `x18` hits, `0` reg-31/SP/XZR/WZR hits).
-3. Full disassembly, manifest, LF line-ending, and zero-leak pytest suite (`tests/test_binary_hygiene.py`).
-4. Exact FP64 parity vs `statsmodels.OLS(HAC)`, C baselines, edge-case bootstrap batches, and exact adversarial exit codes (`1, 2, 3, 4, 11, 12`) including `NaN`/`±Inf` rejection and `(st_dev, st_ino)` input==output aliasing protection (`tests/test_parity.py`).
+1. Strict fail-closed SHA-256 verification of `data/manifest.json` + all 6 raw upstream pins (`scripts/fetch_data.py --verify`), byte-identical rebuild check of `dist/mef_arm64`, and clean `-Wall -Wextra -Werror` builds of `mef_c` and `mef_c_simd`.
+2. Binary hygiene (`<= 65,536 B`, `nm -u` empty, valid `codesign -vvv`, `>= 100` NEON ops, `0` Darwin `x18` hits, `0` exhaustive reg-31/SP/XZR/WZR hits).
+3. Full disassembly, fail-closed manifest negative tests, README-vs-JSON consistency, LF line-ending, and zero-leak pytest suite (`tests/test_binary_hygiene.py`).
+4. Exact NaN-safe FP64 parity vs `statsmodels.OLS(HAC)` and C baselines, 36/36 per-BA × per-month lag-0 alignment verification, `D = 4` single-day bootstrap resampling parity, and exact adversarial exit codes (`1, 2, 3, 4, 11, 12`) including `1.79e308` finite-input overflow and TOCTOU-safe `(st_dev, st_ino)` aliasing protection (`tests/test_parity.py`).
 5. Static lint (`ruff check`) and benchmark/chart artifact presence checks.
 6. Zero billable `.github/workflows` enforcement.

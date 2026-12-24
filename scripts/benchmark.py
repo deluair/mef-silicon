@@ -4,8 +4,11 @@
 Writes `data/benchmark_results.json` with:
   - Machine, OS, compiler, Python/NumPy/statsmodels versions, live CNTFRQ_EL0 per binary
   - Binary SHA-256, byte size, measured NEON .2d/.16b opcode & svc #0x80 counts
-  - Dynamically computed FP64 parity errors & parity classes (never hardcoded)
-  - Interleaved multi-rep compute-only timings across ARM64 NEON, NEON-C, Scalar-C, Python
+  - NaN-safe dynamically computed FP64 parity errors, exact worst-error location, and
+    error-driven parity classes (never conditioned on bootstrap count)
+  - Full 12-pair (4 regions x 3 pollutants) statsmodels OLS(HAC) cross-check receipt
+  - Interleaved multi-rep compute-only timings across ARM64 NEON, matched NEON-C
+    (Barrett + 3-rep x 4-hour microkernel), Scalar-C, and Python NumPy
   - Full 2025 EPA CAMPD & EIA-930 empirical MEF curves, 95% block-bootstrap bands,
     Newey-West HAC SEs, and 90-day rolling MEF trajectories for 1:1 plotting and README tables
 """
@@ -70,22 +73,74 @@ def _sha256(path: pathlib.Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _compute_errors(got: dict[str, Any], ref: dict[str, Any], n_boot: int) -> dict[str, Any]:
+def _compute_errors(
+    got: dict[str, Any],
+    ref: dict[str, Any],
+    regions: list[str],
+    pollutants: list[str],
+) -> dict[str, Any]:
+    """NaN-safe FP64 parity comparison assigning parity class strictly by measured error."""
+    if got["boot_resampled_draws"] != ref["boot_resampled_draws"] or got["boot_degen_hours"] != ref["boot_degen_hours"]:
+        raise RuntimeError(
+            f"Bootstrap degenerate counter mismatch: got=({got['boot_resampled_draws']}, {got['boot_degen_hours']}) "
+            f"vs ref=({ref['boot_resampled_draws']}, {ref['boot_degen_hours']})"
+        )
+
     max_abs = 0.0
     max_rel = 0.0
+    worst_loc: dict[str, Any] = {}
     for k in PARITY_KEYS:
         a = np.asarray(got[k], dtype=np.float64)
         b = np.asarray(ref[k], dtype=np.float64)
+        if a.shape != b.shape:
+            raise RuntimeError(f"Shape mismatch on {k}: {a.shape} vs {b.shape}")
         if a.size == 0:
-            continue
+            if k == "beta_roll" and got["N_win"] == 0:
+                continue
+            raise RuntimeError(f"Unexpected empty array for parity key {k}")
+        if not (np.all(np.isfinite(a)) and np.all(np.isfinite(b))):
+            return {
+                "max_abs_err": float("nan"),
+                "max_rel_err": float("nan"),
+                "parity_class": "FAIL",
+                "worst_location": {"field": k, "reason": "non-finite value detected"},
+            }
         diff = np.abs(a - b)
-        max_abs = max(max_abs, float(diff.max()))
-        max_rel = max(max_rel, float((diff / np.maximum(1.0, np.abs(b))).max()))
-    if n_boot == 0:
-        pclass = "A" if max_rel < 1e-12 else ("B" if max_rel < 1e-9 else "FAIL")
+        rel = diff / np.maximum(1.0, np.abs(b))
+        cur_abs = float(diff.max())
+        flat_idx = int(np.argmax(rel))
+        cur_rel = float(rel.flat[flat_idx])
+        max_abs = max(max_abs, cur_abs)
+        if cur_rel >= max_rel:
+            max_rel = cur_rel
+            unr = tuple(int(x) for x in np.unravel_index(flat_idx, rel.shape))
+            loc: dict[str, Any] = {
+                "field": k,
+                "region": regions[unr[0]],
+                "pollutant": pollutants[unr[1]],
+                "index": list(unr[2:]),
+            }
+            if k == "beta_roll" and len(unr) == 4:
+                loc["window_idx"] = unr[2]
+                loc["hour_lst"] = unr[3]
+            elif len(unr) == 3:
+                loc["hour_or_scalar_idx"] = unr[2]
+            worst_loc = loc
+
+    # Assign parity class strictly by measured relative error (never by bootstrap count!)
+    if max_rel < 1e-12:
+        pclass = "A"
+    elif max_rel < 1e-9:
+        pclass = "B"
     else:
-        pclass = "A" if max_rel < 1e-12 else ("C" if max_rel < 1e-10 else "FAIL")
-    return {"max_abs_err": max_abs, "max_rel_err": max_rel, "parity_class": pclass}
+        pclass = "FAIL"
+
+    return {
+        "max_abs_err": max_abs,
+        "max_rel_err": max_rel,
+        "parity_class": pclass,
+        "worst_location": worst_loc,
+    }
 
 
 def _run_bin(exe: pathlib.Path, in_p: pathlib.Path, out_p: pathlib.Path) -> dict[str, Any]:
@@ -97,6 +152,8 @@ def _interleaved_bench(
     inp: dict[str, Any],
     *,
     label: str,
+    regions: list[str],
+    pollutants: list[str],
     n_boot: int,
     n_trials: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -130,9 +187,9 @@ def _interleaved_bench(
         scal_ref = _run_bin(SCALAR_C_BIN, in_p, out_p)
 
         parity = {
-            "arm64_vs_oracle": _compute_errors(arm_ref, ora_ref, n_boot),
-            "arm64_vs_neon_c": _compute_errors(arm_ref, neon_ref, n_boot),
-            "arm64_vs_scalar_c": _compute_errors(arm_ref, scal_ref, n_boot),
+            "arm64_vs_oracle": _compute_errors(arm_ref, ora_ref, regions, pollutants),
+            "arm64_vs_neon_c": _compute_errors(arm_ref, neon_ref, regions, pollutants),
+            "arm64_vs_scalar_c": _compute_errors(arm_ref, scal_ref, regions, pollutants),
         }
         cntfrq = {
             "arm64": int(arm_ref["cntfrq_hz"]),
@@ -187,6 +244,8 @@ def _interleaved_bench(
         "N_win": int(arm_ref["N_win"]),
         "B": n_boot,
         "n_trials": n_trials,
+        "boot_resampled_draws": int(arm_ref["boot_resampled_draws"]),
+        "boot_degen_hours": int(arm_ref["boot_degen_hours"]),
         "cntfrq_hz": cntfrq,
         "timings": stats,
         "speedups": {
@@ -206,7 +265,6 @@ def _pack_empirical(res: dict[str, Any], regions: list[str], pollutants: list[st
         for p, pol in enumerate(pollutants):
             sc = res["scalars"][r, p]
             roll = res["beta_roll"][r, p]  # (N_win, 24)
-            # Store daily rolling summary: all-24h mean, evening peak (16..20), off-peak (0..5), midday (11..14)
             out["data"][rg][pol] = {
                 "beta_fd": [round(float(x), 6) for x in res["beta_fd"][r, p]],
                 "se_fd_nw": [round(float(x), 6) for x in res["se_fd_nw"][r, p]],
@@ -233,6 +291,46 @@ def _pack_empirical(res: dict[str, Any], regions: list[str], pollutants: list[st
     return out
 
 
+def _verify_all_statsmodels_campd(
+    campd_in: dict[str, Any],
+    arm_out: dict[str, Any],
+    regions: list[str],
+    pollutants: list[str],
+) -> dict[str, Any]:
+    """Cross-verify ALL 12 CAMPD (region x pollutant) pairs against statsmodels.OLS(HAC)."""
+    per_pair: dict[str, float] = {}
+    overall_max_fd = 0.0
+    overall_max_fe = 0.0
+    for r, rg in enumerate(regions):
+        for p, pol in enumerate(pollutants):
+            sm_ref = verify_with_statsmodels(
+                campd_in["G"][r], campd_in["E"][r, p], campd_in["month_of_day"], nw_lags=campd_in["L"]
+            )
+            err_fd = max(
+                float(np.max(np.abs(arm_out["beta_fd"][r, p] - sm_ref["beta_fd"]) / np.maximum(1.0, np.abs(sm_ref["beta_fd"])))),
+                float(np.max(np.abs(arm_out["se_fd_nw"][r, p] - sm_ref["se_fd_nw"]) / np.maximum(1.0, np.abs(sm_ref["se_fd_nw"])))),
+                float(abs(arm_out["scalars"][r, p, 0] - sm_ref["beta_fd_pool"]) / max(1.0, abs(sm_ref["beta_fd_pool"]))),
+                float(abs(arm_out["scalars"][r, p, 1] - sm_ref["se_fd_pool_nw"]) / max(1.0, abs(sm_ref["se_fd_pool_nw"]))),
+            )
+            err_fe = max(
+                float(np.max(np.abs(arm_out["beta_fe"][r, p] - sm_ref["beta_fe"]) / np.maximum(1.0, np.abs(sm_ref["beta_fe"])))),
+                float(np.max(np.abs(arm_out["se_fe_nw"][r, p] - sm_ref["se_fe_nw"]) / np.maximum(1.0, np.abs(sm_ref["se_fe_nw"])))),
+                float(abs(arm_out["scalars"][r, p, 2] - sm_ref["beta_fe_pool"]) / max(1.0, abs(sm_ref["beta_fe_pool"]))),
+                float(abs(arm_out["scalars"][r, p, 3] - sm_ref["se_fe_pool_nw"]) / max(1.0, abs(sm_ref["se_fe_pool_nw"]))),
+            )
+            pair_max = max(err_fd, err_fe)
+            per_pair[f"{rg}_{pol}"] = pair_max
+            overall_max_fd = max(overall_max_fd, err_fd)
+            overall_max_fe = max(overall_max_fe, err_fe)
+    return {
+        "scope": "all_12_campd_region_pollutant_pairs_hourly_and_pooled_FD_and_FE_NW48",
+        "max_rel_err_fd": overall_max_fd,
+        "max_rel_err_fe": overall_max_fe,
+        "max_rel_err_all": max(overall_max_fd, overall_max_fe),
+        "per_pair_max_rel_err": per_pair,
+    }
+
+
 def main() -> int:
     dis = subprocess.check_output(["otool", "-tvj", str(ARM64_BIN)], text=True)
     neon_count = sum(1 for ln in dis.splitlines() if re.search(r"\.(2d|16b)\b", ln))
@@ -242,35 +340,34 @@ def main() -> int:
 
     campd_in = load_binary_file(ROOT / "data" / "mef_campd_2025.bin")
     eia_in = load_binary_file(ROOT / "data" / "mef_eia930_2025.bin")
+    campd_regions = ["NY", "CA", "TX", "WV"]
+    eia_regions = ["NYIS", "CISO", "ERCO"]
+    pollutants = ["CO2", "SO2", "NOx"]
 
     workloads = [
-        ("campd_2025_b0", campd_in, "CAMPD 2025 (4 reg x 3 pol, FD+FE+NW48+Roll90, B=0)", 0, 9),
-        ("campd_2025_b1000", campd_in, "CAMPD 2025 Full Pipeline (+B=1,000 Day-Block Boot)", 1000, 9),
-        ("eia930_2025_b0", eia_in, "EIA-930 2025 (3 BAs x 3 pol, FD+FE+NW48+Roll90, B=0)", 0, 9),
-        ("eia930_2025_b1000", eia_in, "EIA-930 2025 Full Pipeline (+B=1,000 Day-Block Boot)", 1000, 9),
-        ("campd_2025_b2000", campd_in, "CAMPD 2025 Stress (+B=2,000 Day-Block Boot)", 2000, 5),
+        ("campd_2025_b0", campd_in, campd_regions, "CAMPD 2025 (4 reg x 3 pol, FD+FE+NW48+Roll90, B=0)", 0, 9),
+        ("campd_2025_b1000", campd_in, campd_regions, "CAMPD 2025 Full Pipeline (+B=1,000 Day-Block Boot)", 1000, 9),
+        ("eia930_2025_b0", eia_in, eia_regions, "EIA-930 2025 (3 BAs x 3 pol, FD+FE+NW48+Roll90, B=0)", 0, 9),
+        ("eia930_2025_b1000", eia_in, eia_regions, "EIA-930 2025 Full Pipeline (+B=1,000 Day-Block Boot)", 1000, 9),
+        ("campd_2025_b2000", campd_in, campd_regions, "CAMPD 2025 Stress (+B=2,000 Day-Block Boot)", 2000, 5),
     ]
 
     benchmarks: dict[str, Any] = {}
     emp_campd: dict[str, Any] = {}
     emp_eia: dict[str, Any] = {}
+    sm_receipt: dict[str, Any] = {}
 
-    for key, inp, label, n_boot, n_trials in workloads:
-        entry, arm_out = _interleaved_bench(inp, label=label, n_boot=n_boot, n_trials=n_trials)
+    for key, inp, regs, label, n_boot, n_trials in workloads:
+        entry, arm_out = _interleaved_bench(
+            inp, label=label, regions=regs, pollutants=pollutants, n_boot=n_boot, n_trials=n_trials
+        )
         benchmarks[key] = entry
         if key == "campd_2025_b1000":
-            emp_campd = _pack_empirical(arm_out, ["NY", "CA", "TX", "WV"], ["CO2", "SO2", "NOx"])
-            # Independent statsmodels cross-check receipt on NY CO2
-            sm_ny = verify_with_statsmodels(campd_in["G"][0], campd_in["E"][0, 0], campd_in["month_of_day"], nw_lags=campd_in["L"])
-            sm_max_rel = max(
-                float(np.max(np.abs(arm_out["beta_fd"][0, 0] - sm_ny["beta_fd"]) / np.maximum(1.0, np.abs(sm_ny["beta_fd"])))),
-                float(np.max(np.abs(arm_out["se_fd_nw"][0, 0] - sm_ny["se_fd_nw"]) / np.maximum(1.0, np.abs(sm_ny["se_fd_nw"])))),
-                float(np.max(np.abs(arm_out["beta_fe"][0, 0] - sm_ny["beta_fe"]) / np.maximum(1.0, np.abs(sm_ny["beta_fe"])))),
-                float(np.max(np.abs(arm_out["se_fe_nw"][0, 0] - sm_ny["se_fe_nw"]) / np.maximum(1.0, np.abs(sm_ny["se_fe_nw"])))),
-            )
-            entry["statsmodels_hac_ny_co2_max_rel_err"] = sm_max_rel
+            emp_campd = _pack_empirical(arm_out, campd_regions, pollutants)
+            sm_receipt = _verify_all_statsmodels_campd(campd_in, arm_out, campd_regions, pollutants)
+            entry["statsmodels_hac_verification"] = sm_receipt
         elif key == "eia930_2025_b1000":
-            emp_eia = _pack_empirical(arm_out, ["NYIS", "CISO", "ERCO"], ["CO2", "SO2", "NOx"])
+            emp_eia = _pack_empirical(arm_out, eia_regions, pollutants)
 
         t = entry["timings"]
         sp = entry["speedups"]
@@ -281,8 +378,13 @@ def main() -> int:
             f"Scalar-C={t['scalar_c']['median_ms']:6.2f}ms "
             f"Py={t['python']['median_ms']:7.2f}ms | "
             f"vs NEON-C={sp['arm64_vs_neon_c']:.2f}x vs Scalar-C={sp['arm64_vs_scalar_c']:.2f}x "
-            f"vs Py={sp['arm64_vs_python']:.1f}x | rel_err={pa['max_rel_err']:.2e} (Class {pa['parity_class']})"
+            f"vs Py={sp['arm64_vs_python']:.1f}x | rel_err={pa['max_rel_err']:.2e} (Class {pa['parity_class']}, loc={pa['worst_location']})"
         )
+
+    print(
+        f"statsmodels OLS(HAC) 12/12 CAMPD pairs: max_rel_fd={sm_receipt['max_rel_err_fd']:.2e}, "
+        f"max_rel_fe={sm_receipt['max_rel_err_fe']:.2e}, max_rel_all={sm_receipt['max_rel_err_all']:.2e}"
+    )
 
     freq = benchmarks["campd_2025_b1000"]["cntfrq_hz"]["arm64"]
     payload = {

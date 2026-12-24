@@ -10,19 +10,21 @@ Implements:
   2. Hour x Month x Region Fixed-Effects Levels MEF (`E_t = mu_{m,h} + beta_h G_t + eps_t`)
      with Exact Newey-West Bartlett HAC Standard Errors.
   3. Rolling-Window Hourly MEF Trajectory (`W_days` days) via O(1) NEON .2d prefix sums.
-  4. Day-Level 24-Hour Block Bootstrap (B reps, SplitMix64 PRNG) using a 16-accumulator
-     register-resident NEON .2d microkernel (v0..v15 live across all nonzero days).
+  4. Day-Level 24-Hour Block Bootstrap (B reps, SplitMix64 PRNG + 0-UDIV Barrett modulo)
+     using a 3-rep x 4-hour 24-accumulator register-resident NEON .2d microkernel over
+     six 45.5 KiB L1-resident slices (v0..v23 accumulators, v24..v26 weights, v27..v30 data),
+     with single-day degenerate draw resampling and exact rejection counters.
 
 Exit codes (strict deterministic contract):
   0  = success
   1  = bad CLI args (expected: mef_arm64 <input.bin> <output.bin>)
-  2  = input open / fstat / lseek / mmap error or size < 64 B
+  2  = input open / fstat / lseek / read error or size < 64 B
   3  = bad header magic / bounds / file-size overflow / invalid month_of_day
-  4  = output aliases input (path or st_dev/st_ino) or output open error
-  5  = output write error
+  4  = output aliases input (path or fstat st_dev/st_ino) or output open error
+  5  = output ftruncate / write error
   6  = anonymous mmap allocation error
   11 = non-finite FP64 input (NaN or +/-Inf via IEEE-754 exponent 0x7FF)
-  12 = degenerate regressor variance (S_xx <= 1e-12 * max(1.0, scale))
+  12 = degenerate regressor variance or non-finite output (overflow to NaN / +/-Inf)
 """
 
 from __future__ import annotations
@@ -41,12 +43,15 @@ from silicon.runtime_helpers import (
     emit_check_not_same_file_subroutine,
     emit_exit,
     emit_mmap_anon,
-    emit_open_lseek_mmap_ro_subroutine,
+    emit_open_and_read_private_subroutine,
     emit_write_file_subroutine,
 )
 
 MEF_IN_MAGIC = 0x4D454653494C3031
 MEF_OUT_MAGIC = 0x4D45464F55543031
+OUT_HEADER_SIZE = 112  # 14 uint64s (16-byte aligned)
+MAX_INPUT_BYTES = 512 * 1024 * 1024  # 512 MiB hard upper bound on private input copy
+MAX_BOOT_RETRIES = 1024
 
 # Context struct layout relative to x20 (CTX base in anonymous mmap workspace).
 # All offsets are 8- or 16-byte aligned and < 0x4000 (16 KiB reserved header page).
@@ -93,6 +98,8 @@ CTX_PTR_BOOT_DIFF = 0x130
 CTX_PTR_OUT_BUF = 0x138
 CTX_CUR_G = 0x140
 CTX_CUR_E = 0x148
+CTX_BOOT_RESAMPLED = 0x150
+CTX_BOOT_DEGEN_H = 0x158
 
 # Scalar FP64 slots inside CTX (offset 0x160..0x1F8)
 CTX_INV_DEFF = 0x160
@@ -112,6 +119,8 @@ CTX_DIFF_LO = 0x1C8
 CTX_DIFF_HI = 0x1D0
 CTX_IN_PATH = 0x1D8
 CTX_OUT_PATH = 0x1E0
+CTX_IN_DEV = 0x1E8
+CTX_IN_INO = 0x1F0
 
 # Fixed small tables inside CTX (16-byte aligned)
 CTX_MONTH_CNT = 0x200       # 12 * 8 = 96 B
@@ -1234,7 +1243,7 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
     asm.cbz(0, "_pc_write_scalars")
 
     # Pack (xd, yd, xd2, xdy) into 6 L1-resident 128B-per-day 4-hour slices:
-    # boot_pack[slice][d] holds 4 doubles xd, 4 yd, 4 xd2, 4 xdy (total 128 B/day, 46.6 KiB/slice!)
+    # boot_pack[slice][d] holds 4 doubles xd, 4 yd, 4 xd2, 4 xdy (128 B/day = 45.5 KiB/slice for D_eff=364)
     asm.ldr(1, 20, CTX_PTR_BOOT_PACK)
     asm.ldr(2, 20, CTX_D_EFF)
     asm.movz(3, 0)  # slice = 0..5 (byte offset in row = slice * 32)
@@ -1309,7 +1318,11 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
             asm.cmp_imm(11, slot_idx)
             asm.b_cond("ls", skip_lbl)
 
-        # Draw D_eff indices via branchless Barrett SplitMix64 (0 udiv!)
+        # Draw D_eff indices via branchless Barrett SplitMix64 (0 udiv!), rejecting single-day draws
+        asm.movz(13, 0)  # retry counter
+        retry_lbl = f"_pc_bretry_{slot_idx}"
+        ok_draw_lbl = f"_pc_bdraw_ok_{slot_idx}"
+        asm.label(retry_lbl)
         asm.ldr(0, 20, w_ptr_off)
         asm.ldr(1, 20, CTX_D_EFF)
         asm.mov(2, 1)
@@ -1337,6 +1350,20 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
         asm.subs_imm(2, 2, 1)
         asm.b_cond("ne", draw_lbl)
 
+        # Single-day check: iff all D_eff draws hit the same day x8, then w_ptr[x8] (x9) == D_eff (x1)
+        asm.cmp(9, 1)
+        asm.b_cond("ne", ok_draw_lbl)
+        asm.movz(9, 0)
+        asm.str_reg_lsl3(9, 0, 8)  # clear only the single nonzero entry
+        asm.ldr(10, 20, CTX_BOOT_RESAMPLED)
+        asm.add_imm(10, 10, 1)
+        asm.str(10, 20, CTX_BOOT_RESAMPLED)
+        asm.add_imm(13, 13, 1)
+        asm.cmp_imm(13, MAX_BOOT_RETRIES)
+        asm.b_cond("hs", "_exit_degenerate")
+        asm.b(retry_lbl)
+
+        asm.label(ok_draw_lbl)
         # Convert integer counts in-place to FP64
         asm.ldr(0, 20, w_ptr_off)
         asm.ldr(1, 20, CTX_D_EFF)
@@ -1351,7 +1378,7 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
 
     # ------------------------------------------------------------------
     # 3-Rep x 4-Hour GEMM-Style L1-Resident NEON .2d Microkernel!
-    # 6 slices x 4 hours = 24 hours; each slice is 46.6 KiB (100% L1-resident!).
+    # 6 slices x 4 hours = 24 hours; each slice is 45.5 KiB (100% L1-resident!).
     #   v0..v7   = rep 0 (sG[2], sE[2], sGG[2], sGE[2])
     #   v8..v15  = rep 1
     #   v16..v23 = rep 2
@@ -1472,7 +1499,12 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
     asm.fcsel_d(6, 2, 9, "gt")
     asm.fmul_d(6, 6, 10)
     asm.fcmp_d(5, 6)
-    asm.b_cond("le", "_pc_sl_fb")
+    asm.b_cond("gt", "_pc_sl_ok")
+    asm.ldr(3, 20, CTX_BOOT_DEGEN_H)
+    asm.add_imm(3, 3, 1)
+    asm.str(3, 20, CTX_BOOT_DEGEN_H)
+    asm.b("_pc_sl_fb")
+    asm.label("_pc_sl_ok")
     asm.fmul_d(7, 0, 1)
     asm.fmsub_d(7, 7, 8, 3)
     asm.fdiv_d(4, 7, 5)
@@ -1614,17 +1646,22 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.ldr(26, 1, 8)   # x26 = in_path
     asm.ldr(27, 1, 16)  # x27 = out_path
 
-    # Open, fstat64, lseek, validate >= 64 B, mmap RO
+    # Open, fstat64, read entire input into immutable private anon memory (zero mutable-mmap / SIGBUS)
     asm.mov(0, 26)
     asm.movz(1, 64)
-    asm.bl("_open_mmap_ro")
-    asm.mov(19, 0)  # x19 = in_map
+    asm.mov_imm64(2, MAX_INPUT_BYTES)
+    asm.bl("_open_read_private")
+    asm.mov(19, 0)  # x19 = private in_buf (immutable)
     asm.mov(25, 1)  # x25 = in_size
+    asm.mov(23, 2)  # x23 = in_dev (saved for TOCTOU-safe _write_file)
+    asm.mov(24, 3)  # x24 = in_ino (saved for TOCTOU-safe _write_file)
 
-    # Aliasing guard BEFORE computation or O_TRUNC (exits 4 if same path or (st_dev, st_ino))
+    # Fast pre-compute aliasing guard (exits 4 if same path or (st_dev, st_ino));
+    # _write_file also re-verifies via fstat64 on the open output fd BEFORE ftruncate(0).
     asm.mov(0, 26)
     asm.mov(1, 27)
-    # x2 = in_dev, x3 = in_ino already returned by _open_mmap_ro
+    asm.mov(2, 23)
+    asm.mov(3, 24)
     asm.bl("_check_not_same_file")
 
     # Validate header fields
@@ -1725,13 +1762,13 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.add_imm(12, 12, 1)
     asm.label("_nwin_done")
 
-    # out_size = 96 + 8 * R * P * (178 + 24 * N_win)
+    # out_size = OUT_HEADER_SIZE + 8 * R * P * (178 + 24 * N_win)
     asm.mul(13, 12, 8)
     asm.add_imm(13, 13, 178)
     asm.mul(14, 2, 3)    # R * P
     asm.mul(13, 13, 14)
     asm.lsl_imm(13, 13, 3)
-    asm.add_imm(13, 13, 96)  # x13 = out_size
+    asm.add_imm(13, 13, OUT_HEADER_SIZE)  # x13 = out_size
 
     # Total workspace size = CTX_HEADER_SIZE + dynamic arrays + out_size
     asm.mov_imm64(15, CTX_HEADER_SIZE)
@@ -1761,9 +1798,11 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     # Allocate workspace -> x20 = CTX
     emit_mmap_anon(asm, 15, 20, err_code=6)
 
-    # Populate CTX header fields & pointers
+    # Populate CTX header fields & pointers (in_buf is private immutable anon memory)
     asm.str(26, 20, CTX_IN_PATH)
     asm.str(27, 20, CTX_OUT_PATH)
+    asm.str(23, 20, CTX_IN_DEV)
+    asm.str(24, 20, CTX_IN_INO)
     asm.ldr(2, 19, 8)    # R
     asm.ldr(3, 19, 16)   # P
     asm.ldr(4, 19, 24)   # D
@@ -1801,7 +1840,7 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.mul(14, 2, 3)
     asm.mul(13, 13, 14)
     asm.lsl_imm(13, 13, 3)
-    asm.add_imm(13, 13, 96)
+    asm.add_imm(13, 13, OUT_HEADER_SIZE)
     asm.str(13, 20, CTX_OUT_SIZE)
 
     # idx_lo = (25*(B-1))//1000, idx_hi = (975*(B-1))//1000
@@ -1909,9 +1948,9 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.movz(14, 192)
     asm.madd(13, 7, 14, 13)
 
-    # boot_diff: rounded 8*B up to 16B
+    # boot_diff: round 8*B UP to 32B boundary: ((B + 3) << 3) & ~31 (x15 = ~31)
     asm.str(13, 20, CTX_PTR_BOOT_DIFF)
-    asm.add_imm(14, 7, 1)
+    asm.add_imm(14, 7, 3)
     asm.lsl_imm(14, 14, 3)
     asm.and_reg(14, 14, 15)
     asm.add(13, 13, 14)
@@ -1919,7 +1958,7 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     # out_buf
     asm.str(13, 20, CTX_PTR_OUT_BUF)
     asm.mov(21, 13)
-    asm.add_imm(22, 21, 96)  # out_cursor starts after 96B header+timer
+    asm.add_imm(22, 21, OUT_HEADER_SIZE)  # out_cursor starts after 112B header+timer+boot counters
 
     # ======================================================================
     # ARCHITECTURAL TIMER START (CNTFRQ_EL0 + ISB + CNTVCT_EL0)
@@ -1983,7 +2022,7 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.udiv(9, 9, 3)         # (rem * 1e9) / freq
     asm.add(10, 8, 9)         # x10 = elapsed_ns
 
-    # Write 96-byte output header
+    # Write 112-byte output header (including bootstrap degenerate counters)
     asm.mov_imm64(0, MEF_OUT_MAGIC)
     asm.str(0, 21, 0)
     for idx, off in enumerate((CTX_R, CTX_P, CTX_D, CTX_L, CTX_W_DAYS, CTX_B, CTX_N_WIN), start=1):
@@ -1993,11 +2032,33 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.str(2, 21, 72)   # t1
     asm.str(3, 21, 80)   # freq
     asm.str(10, 21, 88)  # elapsed_ns
+    asm.ldr(0, 20, CTX_BOOT_RESAMPLED)
+    asm.str(0, 21, 96)   # boot_resampled_draws
+    asm.ldr(0, 20, CTX_BOOT_DEGEN_H)
+    asm.str(0, 21, 104)  # boot_degen_hours
 
-    # Write output file & exit 0
+    # Strict post-compute finiteness guard on ALL output FP64 values (NaN or +/-Inf -> exit 12)
+    asm.add_imm(0, 21, OUT_HEADER_SIZE)
+    asm.ldr(1, 20, CTX_OUT_SIZE)
+    asm.sub_imm(1, 1, OUT_HEADER_SIZE)
+    asm.lsr_imm(1, 1, 3)
+    asm.movz(8, 0x7FF)
+    asm.label("_chk_out_finite_loop")
+    asm.cbz(1, "_chk_out_finite_done")
+    asm.ldr_post(9, 0, 8)
+    asm.ubfx(10, 9, 52, 11)
+    asm.cmp(10, 8)
+    asm.b_cond("eq", "_exit_degenerate")
+    asm.subs_imm(1, 1, 1)
+    asm.b_cond("ne", "_chk_out_finite_loop")
+    asm.label("_chk_out_finite_done")
+
+    # TOCTOU-safe output write (open without O_TRUNC, fstat64 check, ftruncate(0), write) & exit 0
     asm.ldr(0, 20, CTX_OUT_PATH)
     asm.mov(1, 21)
     asm.ldr(2, 20, CTX_OUT_SIZE)
+    asm.ldr(3, 20, CTX_IN_DEV)
+    asm.ldr(4, 20, CTX_IN_INO)
     asm.bl("_write_file")
     emit_exit(asm, 0)
 
@@ -2010,7 +2071,7 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     emit_exit(asm, 12)
 
     # Subroutines
-    emit_open_lseek_mmap_ro_subroutine(asm)
+    emit_open_and_read_private_subroutine(asm)
     emit_check_not_same_file_subroutine(asm)
     emit_write_file_subroutine(asm)
     _emit_zero_24_subroutine(asm)

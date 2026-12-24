@@ -1,9 +1,10 @@
 /* Matched Scalar-C Baseline for mef-silicon (no SIMD/auto-vectorization).
  * Compiled with: clang -O3 -mcpu=native -fno-tree-vectorize -fno-slp-vectorize -Wall -Wextra -Werror
  *
- * Implements the exact same algorithm, SplitMix64 day-block bootstrap, Newey-West HAC,
- * O(1) prefix-sum rolling windows, binary I/O, safety guards, and CNTVCT_EL0 timing
- * boundaries as dist/mef_arm64 and baselines/c/mef_c_simd.c.
+ * Implements the exact same algorithm, SplitMix64 day-block bootstrap with single-day
+ * draw rejection, Newey-West HAC, O(1) prefix-sum rolling windows, private immutable input
+ * buffering, TOCTOU-safe output aliasing check (fstat before ftruncate), post-compute
+ * finiteness guard, and CNTVCT_EL0 timing boundaries as dist/mef_arm64 and mef_c_simd.c.
  */
 
 #include <errno.h>
@@ -13,14 +14,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
-#define MEF_IN_MAGIC  0x4D454653494C3031ULL
-#define MEF_OUT_MAGIC 0x4D45464F55543031ULL
-#define DEGEN_TOL     1e-12
+#define MEF_IN_MAGIC      0x4D454653494C3031ULL
+#define MEF_OUT_MAGIC     0x4D45464F55543031ULL
+#define DEGEN_TOL         1e-12
+#define OUT_HEADER_BYTES  112ULL
+#define MAX_INPUT_BYTES   (512ULL * 1024ULL * 1024ULL)
+#define MAX_BOOT_RETRIES  1024ULL
 
 static inline uint64_t read_cntfrq(void) {
 #if defined(__aarch64__)
@@ -103,6 +106,21 @@ static void heapsort_f64(double *a, uint64_t n) {
     }
 }
 
+static int read_all(int fd, void *buf, size_t len) {
+    uint8_t *p = (uint8_t *)buf;
+    size_t rem = len;
+    while (rem > 0) {
+        ssize_t r = read(fd, p, rem);
+        if (r <= 0) {
+            if (r < 0 && errno == EINTR) continue;
+            return -1;
+        }
+        p += (size_t)r;
+        rem -= (size_t)r;
+    }
+    return 0;
+}
+
 static int write_all(int fd, const void *buf, size_t len) {
     const uint8_t *p = (const uint8_t *)buf;
     size_t rem = len;
@@ -131,26 +149,39 @@ int main(int argc, char **argv) {
         close(fd_in);
         return 2;
     }
+    if ((uint64_t)st_in.st_size > MAX_INPUT_BYTES) {
+        close(fd_in);
+        return 3;
+    }
     size_t in_size = (size_t)st_in.st_size;
 
-    /* Aliasing guard before O_TRUNC */
+    /* Fast pre-compute aliasing guard; re-verified via fstat on open output fd before ftruncate */
     if (strcmp(in_path, out_path) == 0) {
         close(fd_in);
         return 4;
     }
-    struct stat st_out;
-    if (stat(out_path, &st_out) == 0) {
-        if (st_out.st_dev == st_in.st_dev && st_out.st_ino == st_in.st_ino) {
+    struct stat st_out_pre;
+    if (stat(out_path, &st_out_pre) == 0) {
+        if (st_out_pre.st_dev == st_in.st_dev && st_out_pre.st_ino == st_in.st_ino) {
             close(fd_in);
             return 4;
         }
     }
 
-    void *in_map = mmap(NULL, in_size, PROT_READ, MAP_PRIVATE, fd_in, 0);
+    /* Copy full input into private heap memory before validation (eliminates mutable-mmap races & SIGBUS) */
+    uint8_t *in_buf = (uint8_t *)malloc(in_size);
+    if (!in_buf) {
+        close(fd_in);
+        return 6;
+    }
+    if (read_all(fd_in, in_buf, in_size) != 0) {
+        free(in_buf);
+        close(fd_in);
+        return 2;
+    }
     close(fd_in);
-    if (in_map == MAP_FAILED) return 2;
 
-    const uint64_t *hdr = (const uint64_t *)in_map;
+    const uint64_t *hdr = (const uint64_t *)in_buf;
     uint64_t magic = hdr[0];
     uint64_t R = hdr[1];
     uint64_t P = hdr[2];
@@ -161,49 +192,49 @@ int main(int argc, char **argv) {
     uint64_t seed = hdr[7];
 
     if (magic != MEF_IN_MAGIC || R < 1 || R > 64 || P < 1 || P > 8 || D < 4 || D > 4000 || B > 20000) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 3;
     }
     uint64_t T = 24ULL * D;
     uint64_t D_eff = D - 1ULL;
     uint64_t T_fd = 24ULL * D_eff;
     if (L >= T_fd) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 3;
     }
     if (W_days != 0 && (W_days < 2 || W_days > D_eff)) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 3;
     }
     uint64_t expected_size = 64ULL + 8ULL * D + 8ULL * R * T + 8ULL * R * P * T;
     if (expected_size != (uint64_t)in_size) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 3;
     }
 
-    const uint64_t *month_of_day = (const uint64_t *)((const uint8_t *)in_map + 64ULL);
+    const uint64_t *month_of_day = (const uint64_t *)(in_buf + 64ULL);
     for (uint64_t d = 0; d < D; ++d) {
         if (month_of_day[d] >= 12ULL) {
-            munmap(in_map, in_size);
+            free(in_buf);
             return 3;
         }
     }
 
-    const double *G_all = (const double *)((const uint8_t *)in_map + 64ULL + 8ULL * D);
+    const double *G_all = (const double *)(in_buf + 64ULL + 8ULL * D);
     const double *E_all = G_all + R * T;
 
     /* Strict IEEE-754 finiteness validation rejecting BOTH NaN and +/-Inf */
     uint64_t total_floats = R * T + R * P * T;
     for (uint64_t i = 0; i < total_floats; ++i) {
         if (!is_strictly_finite_f64(G_all[i])) {
-            munmap(in_map, in_size);
+            free(in_buf);
             return 11;
         }
     }
 
     uint64_t N_win = (W_days > 0) ? (D_eff - W_days + 1ULL) : 0ULL;
     uint64_t per_rp_doubles = 7ULL * 24ULL + 10ULL + N_win * 24ULL;
-    size_t out_size = (size_t)(96ULL + 8ULL * R * P * per_rp_doubles);
+    size_t out_size = (size_t)(OUT_HEADER_BYTES + 8ULL * R * P * per_rp_doubles);
 
     uint8_t *out_buf = (uint8_t *)calloc(1, out_size);
     double *dg = (double *)malloc((size_t)(T_fd * sizeof(double)));
@@ -227,7 +258,7 @@ int main(int argc, char **argv) {
     if (!out_buf || !dg || !xd || !xd2 || !yd || !xdy || !scores_fd || !z_pool ||
         !xg || !ye || !scores_fe || !px || !py || !pxx || !pxy || !day_w ||
         (B > 0 && (!boot_beta || !boot_diff))) {
-        munmap(in_map, in_size);
+        free(in_buf);
         return 6;
     }
 
@@ -240,11 +271,13 @@ int main(int argc, char **argv) {
     double inv_w = (W_days > 0) ? (1.0 / (double)W_days) : 0.0;
     uint64_t idx_lo = (B > 0) ? (25ULL * (B - 1ULL)) / 1000ULL : 0ULL;
     uint64_t idx_hi = (B > 0) ? (975ULL * (B - 1ULL)) / 1000ULL : 0ULL;
+    uint64_t boot_resampled_draws = 0;
+    uint64_t boot_degen_hours = 0;
 
     uint64_t freq = read_cntfrq();
     uint64_t t0 = read_cntvct();
 
-    double *out_cursor = (double *)(out_buf + 96ULL);
+    double *out_cursor = (double *)(out_buf + OUT_HEADER_BYTES);
 
     for (uint64_t r = 0; r < R; ++r) {
         const double *g = G_all + r * T;
@@ -284,7 +317,10 @@ int main(int argc, char **argv) {
         double sxx_fd_pool = 0.0;
         for (int h = 0; h < 24; ++h) {
             double sc = scale_fd[h] > 1.0 ? scale_fd[h] : 1.0;
-            if (sxx_fd[h] <= DEGEN_TOL * sc) return 12;
+            if (!is_strictly_finite_f64(sxx_fd[h]) || !is_strictly_finite_f64(sc) ||
+                sxx_fd[h] <= DEGEN_TOL * sc) {
+                return 12;
+            }
             sxx_fd_pool += sxx_fd[h];
         }
 
@@ -323,7 +359,10 @@ int main(int argc, char **argv) {
         double sxx_fe_pool = 0.0;
         for (int h = 0; h < 24; ++h) {
             double sc = scale_fe[h] > 1.0 ? scale_fe[h] : 1.0;
-            if (sxx_fe[h] <= DEGEN_TOL * sc) return 12;
+            if (!is_strictly_finite_f64(sxx_fe[h]) || !is_strictly_finite_f64(sc) ||
+                sxx_fe[h] <= DEGEN_TOL * sc) {
+                return 12;
+            }
             sxx_fe_pool += sxx_fe[h];
         }
 
@@ -551,14 +590,17 @@ int main(int argc, char **argv) {
                         double raw_xy = pxy_hi[h] - pxy_lo[h];
                         double den = raw_xx - (sx * sx) * inv_w;
                         double sc = raw_xx > 1.0 ? raw_xx : 1.0;
-                        if (den <= DEGEN_TOL * sc) return 12;
+                        if (!is_strictly_finite_f64(den) || !is_strictly_finite_f64(sc) ||
+                            den <= DEGEN_TOL * sc) {
+                            return 12;
+                        }
                         double num = raw_xy - (sx * sy) * inv_w;
                         dst[h] = num / den;
                     }
                 }
             }
 
-            /* 4. Day-Level 24-Hour Block Bootstrap */
+            /* 4. Day-Level 24-Hour Block Bootstrap (rejecting single-day draws) */
             double peak_mean = 0.0;
             for (int h = 16; h <= 20; ++h) peak_mean += beta_fd[h];
             peak_mean *= 0.2;
@@ -572,9 +614,21 @@ int main(int argc, char **argv) {
                 uint64_t state = seed;
                 for (uint64_t b = 0; b < B; ++b) {
                     memset(day_w, 0, (size_t)(D_eff * sizeof(uint32_t)));
-                    for (uint64_t k = 0; k < D_eff; ++k) {
-                        uint64_t idx = splitmix64_next(&state) % D_eff;
-                        day_w[idx]++;
+                    uint64_t retries = 0;
+                    for (;;) {
+                        uint64_t last_idx = 0;
+                        for (uint64_t k = 0; k < D_eff; ++k) {
+                            last_idx = splitmix64_next(&state) % D_eff;
+                            day_w[last_idx]++;
+                        }
+                        if ((uint64_t)day_w[last_idx] == D_eff) {
+                            day_w[last_idx] = 0;
+                            boot_resampled_draws++;
+                            retries++;
+                            if (retries >= MAX_BOOT_RETRIES) return 12;
+                            continue;
+                        }
+                        break;
                     }
                     double sG[24], sE[24], sGG[24], sGE[24];
                     for (int h = 0; h < 24; ++h) {
@@ -599,9 +653,13 @@ int main(int argc, char **argv) {
                     for (int h = 0; h < 24; ++h) {
                         double den = sGG[h] - (sG[h] * sG[h]) * inv_deff;
                         double sc = sGG[h] > 1.0 ? sGG[h] : 1.0;
-                        double bstar = (den > DEGEN_TOL * sc)
-                                           ? ((sGE[h] - (sG[h] * sE[h]) * inv_deff) / den)
-                                           : beta_fd[h];
+                        double bstar;
+                        if (den > DEGEN_TOL * sc) {
+                            bstar = (sGE[h] - (sG[h] * sE[h]) * inv_deff) / den;
+                        } else {
+                            bstar = beta_fd[h];
+                            boot_degen_hours++;
+                        }
                         boot_beta[(uint64_t)h * B + b] = bstar;
                         if (h >= 16 && h <= 20) pk += bstar;
                         if (h <= 5) op += bstar;
@@ -668,14 +726,43 @@ int main(int argc, char **argv) {
     ohdr[9] = t1;
     ohdr[10] = freq;
     ohdr[11] = elapsed_ns;
+    ohdr[12] = boot_resampled_draws;
+    ohdr[13] = boot_degen_hours;
 
-    int fd_out = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd_out < 0) return 4;
+    /* Strict post-compute finiteness guard across ALL output doubles (NaN / +/-Inf -> exit 12) */
+    const double *out_doubles = (const double *)(out_buf + OUT_HEADER_BYTES);
+    uint64_t n_out_doubles = (uint64_t)(out_size - OUT_HEADER_BYTES) / 8ULL;
+    for (uint64_t i = 0; i < n_out_doubles; ++i) {
+        if (!is_strictly_finite_f64(out_doubles[i])) {
+            free(in_buf);
+            return 12;
+        }
+    }
+
+    /* TOCTOU-safe output writer: open WITHOUT O_TRUNC, fstat alias check, ftruncate(0), write */
+    int fd_out = open(out_path, O_WRONLY | O_CREAT, 0644);
+    if (fd_out < 0) {
+        free(in_buf);
+        return 4;
+    }
+    struct stat st_out;
+    if (fstat(fd_out, &st_out) != 0 ||
+        (st_out.st_dev == st_in.st_dev && st_out.st_ino == st_in.st_ino)) {
+        close(fd_out);
+        free(in_buf);
+        return 4;
+    }
+    if (ftruncate(fd_out, 0) != 0) {
+        close(fd_out);
+        free(in_buf);
+        return 5;
+    }
     if (write_all(fd_out, out_buf, out_size) != 0) {
         close(fd_out);
+        free(in_buf);
         return 5;
     }
     close(fd_out);
-    munmap(in_map, in_size);
+    free(in_buf);
     return 0;
 }

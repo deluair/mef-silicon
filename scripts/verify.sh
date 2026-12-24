@@ -42,8 +42,24 @@ test "$NEON_COUNT" -ge 100
 X18_BAD="$(otool -tvj dist/mef_arm64 | grep -cE '\b[wx]18\b' || true)"
 echo "Darwin x18 platform register violations: ${X18_BAD}"
 test "$X18_BAD" -eq 0
-REG31_BAD="$(otool -tvj dist/mef_arm64 | grep -cE '(mov\s+x[0-9]+,\s*sp\b|mov\s+[wx][0-9]+,\s*[wx]zr\b|(orr|and|eor|mul|udiv|sdiv|madd|msub|cbz|cbnz)\s+[^\n]*\bsp\b)' || true)"
-echo "Full-disassembly reg-31 scan violations: ${REG31_BAD}"
+REG31_BAD="$(python3 -c '
+import re, subprocess
+dis = subprocess.check_output(["otool", "-tvj", "dist/mef_arm64"], text=True)
+allow = re.compile(
+    r"^(?:add|sub)\tsp,\s*sp,\s*#0x[0-9a-f]+$"
+    r"|^add\tx\d+,\s*sp,\s*#0x[0-9a-f]+$"
+    r"|^(?:stp|ldp|ldr|str|ldur|stur)\t[^\n]*\[sp(?:,\s*(?:#-?0x[0-9a-f]+|x\d+,\s*lsl\s*#3))?\](?:!|,\s*#0x[0-9a-f]+)?$"
+)
+bad = 0
+for ln in dis.splitlines():
+    m = re.match(r"^[0-9a-f]+\t[0-9a-f]+\t(.*)$", ln)
+    if not m: continue
+    insn = m.group(1).strip()
+    if re.search(r"\b[wx]zr\b", insn) or (re.search(r"\bsp\b", insn) and not allow.match(insn)):
+        bad += 1
+print(bad)
+')"
+echo "Exhaustive reg-31 (SP/XZR/WZR) scan violations: ${REG31_BAD}"
 test "$REG31_BAD" -eq 0
 
 echo "=== Gate 3/6: Binary Hygiene, Disassembly, Manifest & Privacy Pytest Suite ==="

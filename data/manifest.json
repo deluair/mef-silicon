@@ -1,13 +1,13 @@
 {
   "dataset": "US EPA CAMPD (2025 Annual CEMS Hourly) + US EIA-930 (2025 Hourly Balancing Authority Grid Monitor)",
-  "vintage_checked_utc": "2026-12-24T14:34:03Z",
+  "vintage_checked_utc": "2026-12-24T15:01:40Z",
   "year": 2025,
   "days": 365,
   "hours_per_region": 8760,
-  "timezone_alignment": "EPA CAMPD reports Local Standard Time (LST) year-round with no DST shift (365x24=8,760 hours). EIA-930 UTC Time at End of Hour is shifted by -1h (hour-beginning) plus each BA's fixed LST offset (NYIS=UTC-5 EST, CISO=UTC-8 PST, ERCO=UTC-6 CST) for exact hour-for-hour alignment.",
+  "timezone_alignment": "EPA CAMPD reports Local Standard Time (LST) year-round with no DST shift (365x24=8,760 hours). EIA-930 UTC Time at End of Hour is shifted by -1h (hour-beginning) plus each BA's fixed LST offset (NYIS=UTC-5 EST, CISO=UTC-8 PST, ERCO=UTC-6 CST). For CISO, rows through 2025-12-02 19:00 UTC receive an additional -1h correction for the upstream EIA-930/CAISO timestamp shift fixed at 2025-12-02 20:00 UTC, yielding exact lag-0 correlation peaks across all 36 BA x month pairs.",
   "units": {
-    "load": "MWh (CAMPD: hourly Gross Load MW x 1h; EIA-930: hourly Adjusted System Demand MW x 1h)",
-    "co2": "lbs (exact conversion: CAMPD CO2 Mass short tons x 2000.0; metric: 1 lb/MWh = 0.45359237 kg/MWh)",
+    "load": "MWh (CAMPD: Gross Load MW x Operating Time hr on stack-matched unit-hours; EIA-930: hourly Adjusted System Demand MW x 1h)",
+    "co2": "lbs (exact conversion: CAMPD CO2 Mass short tons x 2000.0; 1 US short ton = 0.90718474 metric t; 1 lb/MWh = 0.45359237 kg/MWh)",
     "so2": "lbs (direct CAMPD CEMS stack SO2 Mass lbs)",
     "nox": "lbs (direct CAMPD CEMS stack NOx Mass lbs)",
     "mef": "lbs/MWh (multiply by 0.45359237 for kg/MWh)"
@@ -46,12 +46,23 @@
         "uncompressed_sha256": "a2d0cfba9466fc2347fec867fafd9bba8c39d5a1b821664e5e792901e6148f6a",
         "total_unit_hour_rows": 2010528,
         "operating_unit_hour_rows": 507873,
+        "stack_matched_unit_hour_rows": 426932,
         "unique_cems_units": 234,
         "loaded_rows_missing_co2": 3925,
-        "annual_gross_load_twh": 67.3749,
-        "annual_co2_m_short_tons": 32.9683,
-        "annual_so2_short_tons": 2121.86,
-        "annual_nox_short_tons": 10739.12
+        "co2_rows_zero_load": 32675,
+        "co2_zero_load_share_pct": 2.9058,
+        "annual_gross_load_twh_all_rows": 67.1438,
+        "annual_gross_load_twh_matched": 67.096,
+        "annual_co2_m_short_tons_all_rows": 32.9683,
+        "annual_co2_metric_mt_all_rows": 29.9084,
+        "annual_co2_m_short_tons_matched": 32.0103,
+        "annual_co2_metric_mt_matched": 29.0393,
+        "annual_so2_short_tons_all_rows": 2121.86,
+        "annual_so2_metric_t_all_rows": 1924.92,
+        "annual_so2_short_tons_matched": 2081.7,
+        "annual_nox_short_tons_all_rows": 10739.12,
+        "annual_nox_metric_t_all_rows": 9742.37,
+        "annual_nox_short_tons_matched": 9244.79
       },
       "CA": {
         "url": "https://api.epa.gov/easey/bulk-files/emissions/hourly/state/emissions-hourly-2025-ca.csv",
@@ -62,12 +73,23 @@
         "uncompressed_sha256": "5d003b00538192e127ce02773ba5a78e92d378ac11fef6cb31394a714dcb300f",
         "total_unit_hour_rows": 2102400,
         "operating_unit_hour_rows": 426563,
+        "stack_matched_unit_hour_rows": 405763,
         "unique_cems_units": 240,
         "loaded_rows_missing_co2": 0,
-        "annual_gross_load_twh": 63.5235,
-        "annual_co2_m_short_tons": 27.9572,
-        "annual_so2_short_tons": 139.82,
-        "annual_nox_short_tons": 1984.18
+        "co2_rows_zero_load": 20712,
+        "co2_zero_load_share_pct": 0.2682,
+        "annual_gross_load_twh_all_rows": 62.9783,
+        "annual_gross_load_twh_matched": 62.9783,
+        "annual_co2_m_short_tons_all_rows": 27.9572,
+        "annual_co2_metric_mt_all_rows": 25.3624,
+        "annual_co2_m_short_tons_matched": 27.8822,
+        "annual_co2_metric_mt_matched": 25.2943,
+        "annual_so2_short_tons_all_rows": 139.82,
+        "annual_so2_metric_t_all_rows": 126.84,
+        "annual_so2_short_tons_matched": 139.45,
+        "annual_nox_short_tons_all_rows": 1984.18,
+        "annual_nox_metric_t_all_rows": 1800.02,
+        "annual_nox_short_tons_matched": 1971.2
       },
       "TX": {
         "url": "https://api.epa.gov/easey/bulk-files/emissions/hourly/state/emissions-hourly-2025-tx.csv",
@@ -78,12 +100,23 @@
         "uncompressed_sha256": "e36f03343d8006fb1b80efb5f09d9be3ba1e839ac91335888961f67b1efaa591",
         "total_unit_hour_rows": 3742704,
         "operating_unit_hour_rows": 1719284,
+        "stack_matched_unit_hour_rows": 1659005,
         "unique_cems_units": 428,
         "loaded_rows_missing_co2": 14664,
-        "annual_gross_load_twh": 346.4557,
-        "annual_co2_m_short_tons": 213.3688,
-        "annual_so2_short_tons": 109445.93,
-        "annual_nox_short_tons": 89306.38
+        "co2_rows_zero_load": 44136,
+        "co2_zero_load_share_pct": 1.0337,
+        "annual_gross_load_twh_all_rows": 345.2324,
+        "annual_gross_load_twh_matched": 344.7099,
+        "annual_co2_m_short_tons_all_rows": 213.3688,
+        "annual_co2_metric_mt_all_rows": 193.5649,
+        "annual_co2_m_short_tons_matched": 211.1632,
+        "annual_co2_metric_mt_matched": 191.564,
+        "annual_so2_short_tons_all_rows": 109445.93,
+        "annual_so2_metric_t_all_rows": 99287.68,
+        "annual_so2_short_tons_matched": 108953.49,
+        "annual_nox_short_tons_all_rows": 89306.38,
+        "annual_nox_metric_t_all_rows": 81017.38,
+        "annual_nox_short_tons_matched": 87863.11
       },
       "WV": {
         "url": "https://api.epa.gov/easey/bulk-files/emissions/hourly/state/emissions-hourly-2025-wv.csv",
@@ -94,12 +127,23 @@
         "uncompressed_sha256": "89d4995e018e2241122caec0df1997f461098a10da054cef253c936fd3a68b59",
         "total_unit_hour_rows": 429360,
         "operating_unit_hour_rows": 160924,
+        "stack_matched_unit_hour_rows": 122925,
         "unique_cems_units": 54,
         "loaded_rows_missing_co2": 0,
-        "annual_gross_load_twh": 52.9836,
-        "annual_co2_m_short_tons": 51.3372,
-        "annual_so2_short_tons": 38657.68,
-        "annual_nox_short_tons": 32924.79
+        "co2_rows_zero_load": 20374,
+        "co2_zero_load_share_pct": 2.1307,
+        "annual_gross_load_twh_all_rows": 52.885,
+        "annual_gross_load_twh_matched": 52.8816,
+        "annual_co2_m_short_tons_all_rows": 51.3372,
+        "annual_co2_metric_mt_all_rows": 46.5723,
+        "annual_co2_m_short_tons_matched": 50.2433,
+        "annual_co2_metric_mt_matched": 45.58,
+        "annual_so2_short_tons_all_rows": 38657.68,
+        "annual_so2_metric_t_all_rows": 35069.65,
+        "annual_so2_short_tons_matched": 36544.14,
+        "annual_nox_short_tons_all_rows": 32924.79,
+        "annual_nox_metric_t_all_rows": 29868.86,
+        "annual_nox_short_tons_matched": 31137.83
       }
     },
     "eia930_2025": {
@@ -119,21 +163,33 @@
           "sha256": "1146158b972439db7c7f4cc7d0491e07644ddbf244d03b8ecb44cb2c833d10f1"
         }
       },
+      "ciso_timestamp_correction": {
+        "cutoff_utc_end_inclusive": "2025-12-02T19:00:00Z",
+        "shift_hours_applied": -1,
+        "rows_shifted": 8051,
+        "realignment_gap_lst": "2025-12-02T10:00 PST"
+      },
       "missing_or_repaired_hours": {
         "NYIS": {
           "demand_mwh": 2,
           "net_gen_mwh": 0,
-          "interchange_mwh": 0
+          "interchange_mwh": 0,
+          "solar_mwh": 0,
+          "wind_mwh": 0
         },
         "CISO": {
-          "demand_mwh": 1,
-          "net_gen_mwh": 0,
-          "interchange_mwh": 48
+          "demand_mwh": 2,
+          "net_gen_mwh": 1,
+          "interchange_mwh": 49,
+          "solar_mwh": 1,
+          "wind_mwh": 1
         },
         "ERCO": {
           "demand_mwh": 24,
           "net_gen_mwh": 24,
-          "interchange_mwh": 48
+          "interchange_mwh": 48,
+          "solar_mwh": 24,
+          "wind_mwh": 24
         }
       },
       "telemetry_glitches_repaired": {
@@ -142,32 +198,1702 @@
           {
             "field": "demand_mwh",
             "date_lst": "2025-07-31",
-            "hour_lst": 12,
+            "hour_lst": 11,
             "raw_mw": 11819.0,
             "repaired_mw": 29883.5
           }
         ],
         "ERCO": []
+      },
+      "repaired_timestamps": {
+        "NYIS": {
+          "demand_mwh": [
+            {
+              "date_lst": "2025-01-15",
+              "hour_lst": 17,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 21651.0
+            },
+            {
+              "date_lst": "2025-01-15",
+              "hour_lst": 18,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 21797.0
+            }
+          ],
+          "net_gen_mwh": [],
+          "interchange_mwh": [],
+          "solar_mwh": [],
+          "wind_mwh": []
+        },
+        "CISO": {
+          "demand_mwh": [
+            {
+              "date_lst": "2025-07-31",
+              "hour_lst": 11,
+              "reason": "isolated_45pct_telemetry_glitch",
+              "raw_mw": 11819.0,
+              "repaired_mw": 29883.5
+            },
+            {
+              "date_lst": "2025-12-02",
+              "hour_lst": 10,
+              "reason": "ciso_upstream_clock_realignment_gap",
+              "raw_mw": null,
+              "repaired_mw": 27400.0
+            }
+          ],
+          "net_gen_mwh": [
+            {
+              "date_lst": "2025-12-02",
+              "hour_lst": 10,
+              "reason": "ciso_upstream_clock_realignment_gap",
+              "raw_mw": null,
+              "repaired_mw": 22983.0
+            }
+          ],
+          "interchange_mwh": [
+            {
+              "date_lst": "2025-03-07",
+              "hour_lst": 23,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6677.08
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 0,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6678.16
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 1,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6679.24
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 2,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6680.32
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 3,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6681.4
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 4,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6682.48
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 5,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6683.56
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 6,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6684.64
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 7,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6685.72
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 8,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6686.8
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 9,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6687.88
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 10,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6688.96
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 11,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6690.04
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 12,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6691.12
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 13,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6692.2
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 14,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6693.28
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 15,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6694.36
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 16,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6695.44
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 17,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6696.52
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 18,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6697.6
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 19,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6698.68
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 20,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6699.76
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 21,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6700.84
+            },
+            {
+              "date_lst": "2025-03-08",
+              "hour_lst": 22,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6701.92
+            },
+            {
+              "date_lst": "2025-10-31",
+              "hour_lst": 22,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -4848.76
+            },
+            {
+              "date_lst": "2025-10-31",
+              "hour_lst": 23,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -4965.52
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 0,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -5082.28
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 1,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -5199.04
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 2,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -5315.8
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 3,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -5432.56
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 4,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -5549.32
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 5,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -5666.08
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 6,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -5782.84
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 7,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -5899.6
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 8,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6016.36
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 9,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6133.12
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 10,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6249.88
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 11,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6366.64
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 12,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6483.4
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 13,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6600.16
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 14,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6716.92
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 15,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6833.68
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 16,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -6950.44
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 17,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -7067.2
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 18,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -7183.96
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 19,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -7300.72
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 20,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -7417.48
+            },
+            {
+              "date_lst": "2025-11-01",
+              "hour_lst": 21,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -7534.24
+            },
+            {
+              "date_lst": "2025-12-02",
+              "hour_lst": 10,
+              "reason": "ciso_upstream_clock_realignment_gap",
+              "raw_mw": null,
+              "repaired_mw": -3953.0
+            }
+          ],
+          "solar_mwh": [
+            {
+              "date_lst": "2025-12-02",
+              "hour_lst": 10,
+              "reason": "ciso_upstream_clock_realignment_gap",
+              "raw_mw": null,
+              "repaired_mw": 10765.5
+            }
+          ],
+          "wind_mwh": [
+            {
+              "date_lst": "2025-12-02",
+              "hour_lst": 10,
+              "reason": "ciso_upstream_clock_realignment_gap",
+              "raw_mw": null,
+              "repaired_mw": 462.0
+            }
+          ]
+        },
+        "ERCO": {
+          "demand_mwh": [
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 0,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 52263.68
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 1,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 52109.36
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 2,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 51955.04
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 3,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 51800.72
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 4,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 51646.4
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 5,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 51492.08
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 6,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 51337.76
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 7,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 51183.44
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 8,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 51029.12
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 9,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 50874.8
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 10,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 50720.48
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 11,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 50566.16
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 12,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 50411.84
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 13,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 50257.52
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 14,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 50103.2
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 15,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49948.88
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 16,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49794.56
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 17,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49640.24
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 18,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49485.92
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 19,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49331.6
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 20,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49177.28
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 21,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49022.96
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 22,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48868.64
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 23,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48714.32
+            }
+          ],
+          "net_gen_mwh": [
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 0,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49133.96
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 1,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49121.92
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 2,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49109.88
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 3,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49097.84
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 4,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49085.8
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 5,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49073.76
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 6,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49061.72
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 7,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49049.68
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 8,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49037.64
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 9,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49025.6
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 10,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49013.56
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 11,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 49001.52
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 12,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48989.48
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 13,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48977.44
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 14,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48965.4
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 15,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48953.36
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 16,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48941.32
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 17,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48929.28
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 18,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48917.24
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 19,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48905.2
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 20,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48893.16
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 21,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48881.12
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 22,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48869.08
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 23,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 48857.04
+            }
+          ],
+          "interchange_mwh": [
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 0,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -261.63
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 1,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -250.27
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 2,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -238.9
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 3,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -227.53
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 4,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -216.16
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 5,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -204.8
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 6,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -193.43
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 7,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -182.06
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 8,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -170.69
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 9,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -159.33
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 10,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -147.96
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 11,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -136.59
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 12,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -125.22
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 13,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -113.86
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 14,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -102.49
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 15,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -91.12
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 16,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -79.76
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 17,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -68.39
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 18,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -57.02
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 19,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -45.65
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 20,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -34.29
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 21,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -22.92
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 22,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -11.55
+            },
+            {
+              "date_lst": "2025-12-04",
+              "hour_lst": 23,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": -0.18
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 0,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 11.18
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 1,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 22.55
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 2,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 33.92
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 3,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 45.29
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 4,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 56.65
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 5,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 68.02
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 6,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 79.39
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 7,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 90.76
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 8,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 102.12
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 9,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 113.49
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 10,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 124.86
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 11,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 136.22
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 12,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 147.59
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 13,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 158.96
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 14,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 170.33
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 15,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 181.69
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 16,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 193.06
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 17,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 204.43
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 18,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 215.8
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 19,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 227.16
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 20,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 238.53
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 21,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 249.9
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 22,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 261.27
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 23,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 272.63
+            }
+          ],
+          "solar_mwh": [
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 0,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.96
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 1,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.92
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 2,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.88
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 3,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.84
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 4,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.8
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 5,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.76
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 6,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.72
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 7,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.68
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 8,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.64
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 9,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.6
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 10,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.56
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 11,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.52
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 12,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.48
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 13,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.44
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 14,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.4
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 15,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.36
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 16,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.32
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 17,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.28
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 18,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.24
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 19,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.2
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 20,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.16
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 21,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.12
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 22,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.08
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 23,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 0.04
+            }
+          ],
+          "wind_mwh": [
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 0,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 19791.08
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 1,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 19246.16
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 2,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 18701.24
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 3,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 18156.32
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 4,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 17611.4
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 5,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 17066.48
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 6,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 16521.56
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 7,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 15976.64
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 8,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 15431.72
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 9,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 14886.8
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 10,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 14341.88
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 11,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 13796.96
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 12,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 13252.04
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 13,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 12707.12
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 14,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 12162.2
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 15,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 11617.28
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 16,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 11072.36
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 17,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 10527.44
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 18,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 9982.52
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 19,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 9437.6
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 20,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 8892.68
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 21,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 8347.76
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 22,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 7802.84
+            },
+            {
+              "date_lst": "2025-12-05",
+              "hour_lst": 23,
+              "reason": "missing_or_zero_upstream_telemetry",
+              "raw_mw": null,
+              "repaired_mw": 7257.92
+            }
+          ]
+        }
+      },
+      "monthly_lag0_alignment": {
+        "NYIS": {
+          "annual_lag0_corr": 0.8543,
+          "all_12_months_peak_at_lag0": true,
+          "months": {
+            "01": {
+              "best_lag": 0,
+              "lag_m1": 0.6453,
+              "lag_0": 0.7769,
+              "lag_p1": 0.616
+            },
+            "02": {
+              "best_lag": 0,
+              "lag_m1": 0.6688,
+              "lag_0": 0.8195,
+              "lag_p1": 0.6756
+            },
+            "03": {
+              "best_lag": 0,
+              "lag_m1": 0.7025,
+              "lag_0": 0.8798,
+              "lag_p1": 0.7038
+            },
+            "04": {
+              "best_lag": 0,
+              "lag_m1": 0.6678,
+              "lag_0": 0.8617,
+              "lag_p1": 0.7048
+            },
+            "05": {
+              "best_lag": 0,
+              "lag_m1": 0.6966,
+              "lag_0": 0.8296,
+              "lag_p1": 0.6765
+            },
+            "06": {
+              "best_lag": 0,
+              "lag_m1": 0.8256,
+              "lag_0": 0.8818,
+              "lag_p1": 0.7706
+            },
+            "07": {
+              "best_lag": 0,
+              "lag_m1": 0.8336,
+              "lag_0": 0.8679,
+              "lag_p1": 0.7754
+            },
+            "08": {
+              "best_lag": 0,
+              "lag_m1": 0.8227,
+              "lag_0": 0.8777,
+              "lag_p1": 0.7833
+            },
+            "09": {
+              "best_lag": 0,
+              "lag_m1": 0.7545,
+              "lag_0": 0.8831,
+              "lag_p1": 0.7531
+            },
+            "10": {
+              "best_lag": 0,
+              "lag_m1": 0.6822,
+              "lag_0": 0.8868,
+              "lag_p1": 0.7049
+            },
+            "11": {
+              "best_lag": 0,
+              "lag_m1": 0.6761,
+              "lag_0": 0.8508,
+              "lag_p1": 0.6801
+            },
+            "12": {
+              "best_lag": 0,
+              "lag_m1": 0.6946,
+              "lag_0": 0.8205,
+              "lag_p1": 0.6548
+            }
+          }
+        },
+        "CISO": {
+          "annual_lag0_corr": 0.8023,
+          "all_12_months_peak_at_lag0": true,
+          "months": {
+            "01": {
+              "best_lag": 0,
+              "lag_m1": 0.5658,
+              "lag_0": 0.8914,
+              "lag_p1": 0.5645
+            },
+            "02": {
+              "best_lag": 0,
+              "lag_m1": 0.5639,
+              "lag_0": 0.855,
+              "lag_p1": 0.5456
+            },
+            "03": {
+              "best_lag": 0,
+              "lag_m1": 0.4628,
+              "lag_0": 0.7582,
+              "lag_p1": 0.44
+            },
+            "04": {
+              "best_lag": 0,
+              "lag_m1": 0.5318,
+              "lag_0": 0.7485,
+              "lag_p1": 0.4864
+            },
+            "05": {
+              "best_lag": 0,
+              "lag_m1": 0.5283,
+              "lag_0": 0.7738,
+              "lag_p1": 0.6185
+            },
+            "06": {
+              "best_lag": 0,
+              "lag_m1": 0.5463,
+              "lag_0": 0.7973,
+              "lag_p1": 0.6563
+            },
+            "07": {
+              "best_lag": 0,
+              "lag_m1": 0.5735,
+              "lag_0": 0.8255,
+              "lag_p1": 0.6673
+            },
+            "08": {
+              "best_lag": 0,
+              "lag_m1": 0.5691,
+              "lag_0": 0.7877,
+              "lag_p1": 0.6489
+            },
+            "09": {
+              "best_lag": 0,
+              "lag_m1": 0.5522,
+              "lag_0": 0.8302,
+              "lag_p1": 0.6221
+            },
+            "10": {
+              "best_lag": 0,
+              "lag_m1": 0.5168,
+              "lag_0": 0.8378,
+              "lag_p1": 0.5101
+            },
+            "11": {
+              "best_lag": 0,
+              "lag_m1": 0.4474,
+              "lag_0": 0.8354,
+              "lag_p1": 0.5928
+            },
+            "12": {
+              "best_lag": 0,
+              "lag_m1": 0.4337,
+              "lag_0": 0.7134,
+              "lag_p1": 0.5001
+            }
+          }
+        },
+        "ERCO": {
+          "annual_lag0_corr": 0.9375,
+          "all_12_months_peak_at_lag0": true,
+          "months": {
+            "01": {
+              "best_lag": 0,
+              "lag_m1": 0.6794,
+              "lag_0": 0.9764,
+              "lag_p1": 0.5972
+            },
+            "02": {
+              "best_lag": 0,
+              "lag_m1": 0.6567,
+              "lag_0": 0.9727,
+              "lag_p1": 0.5956
+            },
+            "03": {
+              "best_lag": 0,
+              "lag_m1": 0.688,
+              "lag_0": 0.9619,
+              "lag_p1": 0.6047
+            },
+            "04": {
+              "best_lag": 0,
+              "lag_m1": 0.6843,
+              "lag_0": 0.952,
+              "lag_p1": 0.6071
+            },
+            "05": {
+              "best_lag": 0,
+              "lag_m1": 0.7095,
+              "lag_0": 0.9576,
+              "lag_p1": 0.6678
+            },
+            "06": {
+              "best_lag": 0,
+              "lag_m1": 0.6811,
+              "lag_0": 0.9366,
+              "lag_p1": 0.6096
+            },
+            "07": {
+              "best_lag": 0,
+              "lag_m1": 0.7002,
+              "lag_0": 0.9182,
+              "lag_p1": 0.629
+            },
+            "08": {
+              "best_lag": 0,
+              "lag_m1": 0.6978,
+              "lag_0": 0.9039,
+              "lag_p1": 0.6101
+            },
+            "09": {
+              "best_lag": 0,
+              "lag_m1": 0.6765,
+              "lag_0": 0.9222,
+              "lag_p1": 0.6227
+            },
+            "10": {
+              "best_lag": 0,
+              "lag_m1": 0.6689,
+              "lag_0": 0.9315,
+              "lag_p1": 0.6137
+            },
+            "11": {
+              "best_lag": 0,
+              "lag_m1": 0.5751,
+              "lag_0": 0.9394,
+              "lag_p1": 0.5331
+            },
+            "12": {
+              "best_lag": 0,
+              "lag_m1": 0.6557,
+              "lag_0": 0.9176,
+              "lag_p1": 0.5255
+            }
+          }
+        }
       }
     }
   },
   "outputs": {
     "campd_hourly_csv": {
       "path": "data/campd_hourly_2025.csv",
-      "bytes": 2684075,
-      "sha256": "11486fffd93d1866a70b8cff82571280dc2eaa78d95ef94e3996f7c42b118026",
+      "bytes": 2679881,
+      "sha256": "107c26bff24b3026f20df157ace49f624489f5e2328428b0ab6d4d97ecd9a469",
       "rows": 35040
     },
     "eia930_hourly_csv": {
       "path": "data/eia930_hourly_2025.csv",
-      "bytes": 3085979,
-      "sha256": "573cb59c23404983d75263104b22f9a96a0dfa163b4d6754a32b72262fb9369d",
+      "bytes": 3086022,
+      "sha256": "26f58a528b74626e23899c1d4dd679b4de42a5ebc3b6f8242251a5d1a0003435",
       "rows": 26280
     },
     "campd_binary": {
       "path": "data/mef_campd_2025.bin",
       "bytes": 1124264,
-      "sha256": "7dabe52e8e08f0ce6cf51e4d7bda078eb834ebe6381805dc354b04a02cee57b5",
+      "sha256": "727455d077e2d84e126e26b3b56ed4e0962b383176b971a2ab7a6df9af24ab5a",
       "R": 4,
       "P": 3,
       "D": 365,
@@ -180,7 +1906,7 @@
     "eia930_binary": {
       "path": "data/mef_eia930_2025.bin",
       "bytes": 843944,
-      "sha256": "8b934e363f1c3554a37878e8fbe1c51835330aa0e2166cef43a8a3cc7e78c57a",
+      "sha256": "e57b1a804ef7ffdf0ba76fae3618faa360c2da5bcb2add6e245df1460db50f3e",
       "R": 3,
       "P": 3,
       "D": 365,
