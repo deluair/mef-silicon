@@ -252,6 +252,12 @@ class Arm64Asm:
         w = 0xCA000000 | (_check_reg(rm) << 16) | (shift_lsl << 10) | (_check_reg(rn) << 5) | _check_reg(rd)
         self.emit(w)
 
+    def eor_reg_lsr(self, rd: int, rn: int, rm: int, shift_lsr: int) -> None:
+        """EOR Xd, Xn, Xm, LSR #shift_lsr (fused logical-shift-right XOR)."""
+        assert 0 <= shift_lsr < 64
+        w = 0xCA400000 | (_check_reg(rm) << 16) | (shift_lsr << 10) | (_check_reg(rn) << 5) | _check_reg(rd)
+        self.emit(w)
+
     def lsl_imm(self, rd: int, rn: int, shift: int) -> None:
         # UBFM Xd, Xn, #(-shift mod 64), #(63 - shift)
         assert 1 <= shift <= 63
@@ -778,6 +784,14 @@ class Arm64Asm:
         defgh = imm8 & 0x1F
         self.emit(0x4F00E400 | (abc << 16) | (defgh << 5) | _check_reg(vd))
 
+    def movi_2d_zero(self, vd: int) -> None:
+        """MOVI Vd.2D, #0 (Apple Silicon dependency-breaking 128-bit zero idiom)."""
+        self.emit(0x6F00E400 | _check_reg(vd))
+
+    def ucvtf_2d(self, vd: int, vn: int) -> None:
+        """UCVTF Vd.2D, Vn.2D (vectorized 2x uint64 -> 2x FP64 conversion)."""
+        self.emit(0x6E61D800 | (_check_reg(vn) << 5) | _check_reg(vd))
+
     def dup_v8h_gp(self, vd: int, rn: int) -> None:
         """DUP Vd.8H, Wn (broadcast 16-bit GP value across 8 int16 lanes)."""
         self.emit(0x4E020C00 | (_check_reg(rn) << 5) | _check_reg(vd))
@@ -850,6 +864,17 @@ class Arm64Asm:
     def fmla_2d(self, vd: int, vn: int, vm: int) -> None:
         """FMLA Vd.2D, Vn.2D, Vm.2D (2-wide FP64 SIMD fused multiply-accumulate)."""
         self.emit(0x4E60CC00 | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
+
+    def fmla_2d_elem(self, vd: int, vn: int, vm: int, lane: int) -> None:
+        """FMLA Vd.2D, Vn.2D, Vm.D[lane] (indexed-lane 2-wide FP64 SIMD FMA, zero dup.2d)."""
+        assert lane in (0, 1)
+        self.emit(
+            0x4FC01000
+            | (_check_reg(vm) << 16)
+            | (lane << 11)
+            | (_check_reg(vn) << 5)
+            | _check_reg(vd)
+        )
 
     def fsqrt_2d(self, vd: int, vn: int) -> None:
         """FSQRT Vd.2D, Vn.2D"""

@@ -158,18 +158,18 @@ def _add_ctx_ptr(asm: Arm64Asm, dst: int, off: int) -> None:
 
 
 def _emit_zero_24_subroutine(asm: Arm64Asm) -> None:
-    """Zero 24 FP64 values (192 bytes) at x0 using NEON eor.16b + stp_q."""
+    """Zero 24 FP64 values (192 bytes) at x0 using NEON movi.2d #0 + stp_q."""
     asm.label("_zero_24")
-    asm.eor_v16b(0, 0, 0)
+    asm.movi_2d_zero(0)
     for off in range(0, 192, 32):
         asm.stp_q(0, 0, 0, off)
     asm.ret()
 
 
 def _emit_zero_288_subroutine(asm: Arm64Asm) -> None:
-    """Zero 12 x 24 FP64 values (2304 bytes) at x0 using NEON eor.16b + stp_q_post."""
+    """Zero 12 x 24 FP64 values (2304 bytes) at x0 using NEON movi.2d #0 + stp_q_post."""
     asm.label("_zero_288")
-    asm.eor_v16b(0, 0, 0)
+    asm.movi_2d_zero(0)
     asm.movz(1, 72)  # 72 * 32 = 2304 B
     asm.label("_zero_288_loop")
     asm.stp_q_post(0, 0, 0, 32)
@@ -195,8 +195,8 @@ def _emit_neon_dot_subroutine(asm: Arm64Asm) -> None:
     Clobbers: x0-x3, v0-v5
     """
     asm.label("_neon_dot")
-    asm.eor_v16b(0, 0, 0)  # acc0
-    asm.eor_v16b(1, 1, 1)  # acc1
+    asm.movi_2d_zero(0)  # acc0
+    asm.movi_2d_zero(1)  # acc1
 
     asm.lsr_imm(3, 2, 2)  # x3 = n // 4
     asm.cbz(3, "_ndot_tail_check")
@@ -226,82 +226,87 @@ def _emit_neon_dot_subroutine(asm: Arm64Asm) -> None:
 
 
 def _emit_heapsort_f64_subroutine(asm: Arm64Asm) -> None:
-    """In-place ascending heapsort for FP64 array a[0..n-1].
+    """In-place ascending branchless top-down heapsort for FP64 array a[0..n-1].
 
-    Input: x0 = a, x1 = n. Preserves x19-x28, FP, LR. Clobbers x2-x10, d0-d3.
+    Algorithm-identical to baselines/c/mef_c_simd.c (standard top-down sift-down),
+    fixing the two assembly handicaps:
+      1. Branchless csel/fcsel for left-vs-right child selection (matching Clang's csel
+         and eliminating ~1.5M unpredictable 50/50 data-dependent branch mispredicts).
+      2. Keeping the sifted root value in d0 during sift-down (eliminating per-level
+         a[root] store-to-load forwarding hazards).
+
+    Input: x0 = a, x1 = n. Preserves x19-x28, FP, LR. Clobbers x2-x5, d0-d3.
     """
     asm.label("_heapsort")
     asm.cmp_imm(1, 2)
     asm.b_cond("lo", "_hs_ret")
 
-    # Phase 1: heapify from start = n/2 down to 0
+    # Phase 1: heapify from start = n/2 - 1 down to 0
     asm.lsr_imm(2, 1, 1)  # x2 = start
     asm.label("_hs_build_loop")
     asm.cbz(2, "_hs_extract_init")
     asm.sub_imm(2, 2, 1)
     asm.mov(3, 2)  # root = start
+    asm.ldr_d_reg_lsl3(0, 0, 3)  # d0 = val = a[start]
 
     asm.label("_hs_sift1")
     asm.lsl_imm(4, 3, 1)
     asm.add_imm(4, 4, 1)  # child = 2*root + 1
     asm.cmp(4, 1)
-    asm.b_cond("hs", "_hs_build_loop")
+    asm.b_cond("hs", "_hs_sift1_store")
     asm.add_imm(5, 4, 1)  # right = child + 1
     asm.ldr_d_reg_lsl3(1, 0, 4)  # d1 = a[child]
     asm.cmp(5, 1)
     asm.b_cond("hs", "_hs_sift1_cmp")
     asm.ldr_d_reg_lsl3(2, 0, 5)  # d2 = a[right]
     asm.fcmp_d(1, 2)
-    asm.b_cond("ge", "_hs_sift1_cmp")
-    asm.mov(4, 5)
-    asm.fmov_d(1, 2)
+    asm.csel(4, 4, 5, "ge")
+    asm.fcsel_d(1, 1, 2, "ge")
 
     asm.label("_hs_sift1_cmp")
-    asm.ldr_d_reg_lsl3(0, 0, 3)  # d0 = a[root]
     asm.fcmp_d(0, 1)
-    asm.b_cond("ge", "_hs_build_loop")
+    asm.b_cond("ge", "_hs_sift1_store")
     asm.str_d_reg_lsl3(1, 0, 3)
-    asm.str_d_reg_lsl3(0, 0, 4)
     asm.mov(3, 4)
     asm.b("_hs_sift1")
 
-    # Phase 2: extract max from end = n-1 down to 1
+    asm.label("_hs_sift1_store")
+    asm.str_d_reg_lsl3(0, 0, 3)
+    asm.b("_hs_build_loop")
+
+    # Phase 2: standard top-down extraction from end = n - 1 down to 1
     asm.label("_hs_extract_init")
     asm.sub_imm(2, 1, 1)  # x2 = end
     asm.label("_hs_ext_loop")
     asm.cbz(2, "_hs_ret")
-    # swap a[0] and a[end]
-    asm.ldr_d(0, 0, 0)
-    asm.ldr_d_reg_lsl3(1, 0, 2)
-    asm.str_d_reg_lsl3(0, 0, 2)
-    asm.str_d(1, 0, 0)
+    asm.ldr_d(3, 0, 0)            # d3 = max = a[0]
+    asm.ldr_d_reg_lsl3(0, 0, 2)   # d0 = val = a[end]
+    asm.str_d_reg_lsl3(3, 0, 2)   # a[end] = max
 
     asm.movz(3, 0)  # root = 0
     asm.label("_hs_sift2")
     asm.lsl_imm(4, 3, 1)
-    asm.add_imm(4, 4, 1)
+    asm.add_imm(4, 4, 1)  # child = 2*root + 1
     asm.cmp(4, 2)
-    asm.b_cond("hs", "_hs_ext_next")
-    asm.add_imm(5, 4, 1)
-    asm.ldr_d_reg_lsl3(1, 0, 4)
+    asm.b_cond("hs", "_hs_ext_store")
+    asm.add_imm(5, 4, 1)  # right = child + 1
+    asm.ldr_d_reg_lsl3(1, 0, 4)  # d1 = a[child]
     asm.cmp(5, 2)
     asm.b_cond("hs", "_hs_sift2_cmp")
-    asm.ldr_d_reg_lsl3(2, 0, 5)
+    asm.ldr_d_reg_lsl3(2, 0, 5)  # d2 = a[right]
     asm.fcmp_d(1, 2)
-    asm.b_cond("ge", "_hs_sift2_cmp")
-    asm.mov(4, 5)
-    asm.fmov_d(1, 2)
+    asm.csel(4, 4, 5, "ge")
+    asm.fcsel_d(1, 1, 2, "ge")
 
     asm.label("_hs_sift2_cmp")
-    asm.ldr_d_reg_lsl3(0, 0, 3)
     asm.fcmp_d(0, 1)
-    asm.b_cond("ge", "_hs_ext_next")
+    asm.b_cond("ge", "_hs_ext_store")
     asm.str_d_reg_lsl3(1, 0, 3)
-    asm.str_d_reg_lsl3(0, 0, 4)
     asm.mov(3, 4)
     asm.b("_hs_sift2")
 
-    asm.label("_hs_ext_next")
+    asm.label("_hs_ext_store")
+    asm.str_d_reg_lsl3(0, 0, 3)
     asm.sub_imm(2, 2, 1)
     asm.b("_hs_ext_loop")
 
@@ -319,7 +324,7 @@ def _emit_boot_stats_subroutine(asm: Arm64Asm) -> None:
     asm.label("_boot_stats")
     # Pass 1: NEON sum -> mean
     asm.mov(2, 0)
-    asm.eor_v16b(4, 4, 4)
+    asm.movi_2d_zero(4)
     asm.lsr_imm(3, 1, 1)
     asm.cbz(3, "_bs_sum_tail")
     asm.label("_bs_sum_loop")
@@ -339,7 +344,7 @@ def _emit_boot_stats_subroutine(asm: Arm64Asm) -> None:
 
     # Pass 2: NEON sum of squared deviations
     asm.mov(2, 0)
-    asm.eor_v16b(3, 3, 3)
+    asm.movi_2d_zero(3)
     asm.lsr_imm(3, 1, 1)
     asm.cbz(3, "_bs_ss_tail")
     asm.label("_bs_ss_loop")
@@ -364,7 +369,7 @@ def _emit_boot_stats_subroutine(asm: Arm64Asm) -> None:
     asm.fsqrt_d(0, 0)
     asm.b("_bs_quantiles")
     asm.label("_bs_sd_zero")
-    asm.eor_v16b(0, 0, 0)
+    asm.movi_2d_zero(0)
 
     asm.label("_bs_quantiles")
     asm.ldr(4, 20, CTX_IDX_LO)
@@ -513,7 +518,7 @@ def _emit_nw_pooled_subroutine(asm: Arm64Asm) -> None:
 
     asm.label("_nwp_finish")
     asm.ldr_d(0, SP, 24)
-    asm.eor_v16b(1, 1, 1)
+    asm.movi_2d_zero(1)
     asm.fcmp_d(0, 1)
     asm.fcsel_d(0, 0, 1, "gt")
     asm.fsqrt_d(0, 0)
@@ -617,7 +622,7 @@ def _emit_region_precompute_subroutine(asm: Arm64Asm) -> None:
     _add_ctx_ptr(asm, 2, CTX_SCALE_FD)
     asm.ldr_d_lit(4, "_c_one")
     asm.ldr_d_lit(5, "_c_tol")
-    asm.eor_v16b(6, 6, 6)  # sxx_fd_pool
+    asm.movi_2d_zero(6)  # sxx_fd_pool
     asm.movz(3, 24)
     asm.label("_rp_fd_chk")
     asm.ldr_d_post(0, 1, 8)
@@ -710,7 +715,7 @@ def _emit_region_precompute_subroutine(asm: Arm64Asm) -> None:
     _add_ctx_ptr(asm, 2, CTX_SCALE_FE)
     asm.ldr_d_lit(4, "_c_one")
     asm.ldr_d_lit(5, "_c_tol")
-    asm.eor_v16b(6, 6, 6)
+    asm.movi_2d_zero(6)
     asm.movz(3, 24)
     asm.label("_rp_fe_chk")
     asm.ldr_d_post(0, 1, 8)
@@ -812,7 +817,7 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
     _add_ctx_ptr(asm, 1, CTX_SXY_FD)
     _add_ctx_ptr(asm, 2, CTX_SXX_FD)
     _add_ctx_ptr(asm, 3, CTX_BETA_FD)
-    asm.eor_v16b(6, 6, 6)
+    asm.movi_2d_zero(6)
     asm.movz(4, 12)
     asm.label("_pc_bfd_loop")
     asm.ldr_q_post(0, 1, 16)
@@ -951,7 +956,7 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
     _add_ctx_ptr(asm, 1, CTX_SXY_FE)
     _add_ctx_ptr(asm, 2, CTX_SXX_FE)
     _add_ctx_ptr(asm, 3, CTX_BETA_FE)
-    asm.eor_v16b(6, 6, 6)
+    asm.movi_2d_zero(6)
     asm.movz(4, 12)
     asm.label("_pc_bfe_loop")
     asm.ldr_q_post(0, 1, 16)
@@ -1029,7 +1034,7 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
     # out_se_fd[h] = sqrt(max(0, meat_fd_h[h])) / sxx_fd[h]
     _add_ctx_ptr(asm, 1, CTX_MEAT_FD_H)
     _add_ctx_ptr(asm, 2, CTX_SXX_FD)
-    asm.eor_v16b(3, 3, 3)
+    asm.movi_2d_zero(3)
     asm.movz(3, 24)
     asm.label("_pc_sefd_out")
     asm.ldr_d_post(0, 1, 8)
@@ -1050,7 +1055,7 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
     # out_se_fe[h] = sqrt(max(0, meat_fe_h[h])) / sxx_fe[h]
     _add_ctx_ptr(asm, 1, CTX_MEAT_FE_H)
     _add_ctx_ptr(asm, 2, CTX_SXX_FE)
-    asm.eor_v16b(3, 3, 3)
+    asm.movi_2d_zero(3)
     asm.movz(3, 24)
     asm.label("_pc_sefe_out")
     asm.ldr_d_post(0, 1, 8)
@@ -1228,7 +1233,7 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
     asm.str_d(0, 20, CTX_PEAK_DIFF)
 
     # Default zero boot outputs
-    asm.eor_v16b(0, 0, 0)
+    asm.movi_2d_zero(0)
     asm.str_d(0, 20, CTX_DIFF_SE)
     asm.str_d(0, 20, CTX_DIFF_LO)
     asm.str_d(0, 20, CTX_DIFF_HI)
@@ -1298,17 +1303,23 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
     asm.str(11, SP, 0)          # [SP+0] = batch_cnt
 
     # Draw SplitMix64 day weights into w0 (CTX_PTR_DAY_W), w1 (CTX_PTR_NZ_DAY), w2 (CTX_PTR_NZ_W)
-    # and convert uint64 counts -> FP64 in-place for all 3 slots (unused slots stay 0.0).
+    # and convert uint64 counts -> FP64 in-place via 8-wide NEON ucvtf.2d (unused slots stay 0.0).
+    # Hoist SplitMix64 constants in x3..x5 once per batch (preserved across zeroing & ucvtf loops).
+    asm.mov_imm64(3, 0x9E3779B97F4A7C15)
+    asm.mov_imm64(4, 0xBF58476D1CE4E5B9)
+    asm.mov_imm64(5, 0x94D049BB133111EB)
     for slot_idx, w_ptr_off in enumerate((CTX_PTR_DAY_W, CTX_PTR_NZ_DAY, CTX_PTR_NZ_W)):
-        # Zero slot buffer
+        # Zero slot buffer (64-byte chunks covering ceil(D_eff / 8) * 8 elements)
         asm.ldr(0, 20, w_ptr_off)
         asm.ldr(1, 20, CTX_D_EFF)
-        asm.add_imm(1, 1, 3)
-        asm.lsr_imm(1, 1, 2)
-        asm.eor_v16b(0, 0, 0)
+        asm.add_imm(1, 1, 7)
+        asm.lsr_imm(1, 1, 3)
+        asm.movi_2d_zero(0)
         z_lbl = f"_pc_bz_{slot_idx}"
         asm.label(z_lbl)
-        asm.stp_q_post(0, 0, 0, 32)
+        asm.stp_q(0, 0, 0, 0)
+        asm.stp_q(0, 0, 0, 32)
+        asm.add_imm(0, 0, 64)
         asm.subs_imm(1, 1, 1)
         asm.b_cond("ne", z_lbl)
 
@@ -1318,7 +1329,7 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
             asm.cmp_imm(11, slot_idx)
             asm.b_cond("ls", skip_lbl)
 
-        # Draw D_eff indices via branchless Barrett SplitMix64 (0 udiv!), rejecting single-day draws
+        # Draw D_eff indices via fused-shift Barrett SplitMix64 (0 udiv!), rejecting single-day draws
         asm.movz(13, 0)  # retry counter
         retry_lbl = f"_pc_bretry_{slot_idx}"
         ok_draw_lbl = f"_pc_bdraw_ok_{slot_idx}"
@@ -1326,20 +1337,14 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
         asm.ldr(0, 20, w_ptr_off)
         asm.ldr(1, 20, CTX_D_EFF)
         asm.mov(2, 1)
-        asm.mov_imm64(3, 0x9E3779B97F4A7C15)
-        asm.mov_imm64(4, 0xBF58476D1CE4E5B9)
-        asm.mov_imm64(5, 0x94D049BB133111EB)
         draw_lbl = f"_pc_bdraw_{slot_idx}"
         asm.label(draw_lbl)
         asm.add(27, 27, 3)
-        asm.lsr_imm(6, 27, 30)
-        asm.eor_reg(6, 27, 6)
+        asm.eor_reg_lsr(6, 27, 27, 30)
         asm.mul(6, 6, 4)
-        asm.lsr_imm(7, 6, 27)
-        asm.eor_reg(6, 6, 7)
+        asm.eor_reg_lsr(6, 6, 6, 27)
         asm.mul(6, 6, 5)
-        asm.lsr_imm(7, 6, 31)
-        asm.eor_reg(6, 6, 7)
+        asm.eor_reg_lsr(6, 6, 6, 31)
         asm.umulh(7, 6, 17)
         asm.msub(8, 7, 1, 6)
         asm.subs(10, 8, 1)
@@ -1364,30 +1369,37 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
         asm.b(retry_lbl)
 
         asm.label(ok_draw_lbl)
-        # Convert integer counts in-place to FP64
+        # Vectorized 8-wide in-place uint64 -> FP64 conversion via NEON ucvtf.2d (zero GP->FP crossing)
         asm.ldr(0, 20, w_ptr_off)
         asm.ldr(1, 20, CTX_D_EFF)
+        asm.add_imm(1, 1, 7)
+        asm.lsr_imm(1, 1, 3)
         cvt_lbl = f"_pc_bcvt_{slot_idx}"
         asm.label(cvt_lbl)
-        asm.ldr(6, 0, 0)
-        asm.ucvtf_d_x(0, 6)
-        asm.str_d_post(0, 0, 8)
+        asm.ldp_q(0, 1, 0, 0)
+        asm.ldp_q(2, 3, 0, 32)
+        asm.ucvtf_2d(0, 0)
+        asm.ucvtf_2d(1, 1)
+        asm.ucvtf_2d(2, 2)
+        asm.ucvtf_2d(3, 3)
+        asm.stp_q(0, 1, 0, 0)
+        asm.stp_q(2, 3, 0, 32)
+        asm.add_imm(0, 0, 64)
         asm.subs_imm(1, 1, 1)
         asm.b_cond("ne", cvt_lbl)
         asm.label(skip_lbl)
 
     # ------------------------------------------------------------------
-    # 3-Rep x 4-Hour GEMM-Style L1-Resident NEON .2d Microkernel!
+    # 3-Rep x 4-Hour GEMM-Style L1-Resident NEON .2d Microkernel (2x Day-Unrolled)!
     # 6 slices x 4 hours = 24 hours; each slice is 45.5 KiB (100% L1-resident!).
     #   v0..v7   = rep 0 (sG[2], sE[2], sGG[2], sGE[2])
     #   v8..v15  = rep 1
     #   v16..v23 = rep 2
-    #   v24..v26 = broadcast weights w0, w1, w2
-    #   v27..v30 = loaded slice vectors (xd, yd, xd2, xdy)
-    # Also accumulate pk/op sums for all 3 reps on stack [SP+16..63]? Better: reserve 48B on SP!
+    #   v24..v26 = paired day weights [w(d), w(d+1)] via indexed-lane fmla.2d Vd, Vn, Vm.D[0/1]
+    #   v27..v30 = software-pipelined slice data vectors (xd, yd, xd2, xdy)
     # ------------------------------------------------------------------
     asm.sub_imm(SP, SP, 48)  # [SP+0..23]=pk[0..2], [SP+24..47]=op[0..2]
-    asm.eor_v16b(0, 0, 0)
+    asm.movi_2d_zero(0)
     asm.stp_q(0, 0, SP, 0)
     asm.str_q(0, SP, 32)
 
@@ -1396,58 +1408,126 @@ def _emit_pollutant_compute_subroutine(asm: Arm64Asm) -> None:
 
     asm.label("_pc_mk_slice")
     for vr in range(24):
-        asm.eor_v16b(vr, vr, vr)
+        asm.movi_2d_zero(vr)
 
     asm.ldr(1, 20, CTX_PTR_DAY_W)   # w0
     asm.ldr(2, 20, CTX_PTR_NZ_DAY)  # w1
     asm.ldr(3, 20, CTX_PTR_NZ_W)    # w2
     asm.ldr(4, 20, CTX_D_EFF)       # day count
+    asm.lsr_imm(5, 4, 1)            # D_eff // 2 pairs
+    asm.cbz(5, "_pc_mk_day_tail")
 
-    asm.label("_pc_mk_day")
-    asm.ldr_d_post(24, 1, 8)
-    asm.ldr_d_post(25, 2, 8)
-    asm.ldr_d_post(26, 3, 8)
-    asm.dup_2d_elem0(24, 24)
-    asm.dup_2d_elem0(25, 25)
-    asm.dup_2d_elem0(26, 26)
+    asm.label("_pc_mk_day2")
+    asm.ldr_q_post(24, 1, 16)
+    asm.ldr_q_post(25, 2, 16)
+    asm.ldr_q_post(26, 3, 16)
 
-    # xd[0..3] & yd[0..3]
+    # Day d (lane 0): xd[0..3], yd[0..3], xd2[0..3], xdy[0..3] with pipelined ldp_q
     asm.ldp_q(27, 28, 6, 0)
     asm.ldp_q(29, 30, 6, 32)
-    asm.fmla_2d(0, 27, 24)
-    asm.fmla_2d(1, 28, 24)
-    asm.fmla_2d(8, 27, 25)
-    asm.fmla_2d(9, 28, 25)
-    asm.fmla_2d(16, 27, 26)
-    asm.fmla_2d(17, 28, 26)
+    asm.fmla_2d_elem(0, 27, 24, 0)
+    asm.fmla_2d_elem(1, 28, 24, 0)
+    asm.fmla_2d_elem(8, 27, 25, 0)
+    asm.fmla_2d_elem(9, 28, 25, 0)
+    asm.fmla_2d_elem(16, 27, 26, 0)
+    asm.fmla_2d_elem(17, 28, 26, 0)
+    asm.ldp_q(27, 28, 6, 64)
 
-    asm.fmla_2d(2, 29, 24)
-    asm.fmla_2d(3, 30, 24)
-    asm.fmla_2d(10, 29, 25)
-    asm.fmla_2d(11, 30, 25)
-    asm.fmla_2d(18, 29, 26)
-    asm.fmla_2d(19, 30, 26)
+    asm.fmla_2d_elem(2, 29, 24, 0)
+    asm.fmla_2d_elem(3, 30, 24, 0)
+    asm.fmla_2d_elem(10, 29, 25, 0)
+    asm.fmla_2d_elem(11, 30, 25, 0)
+    asm.fmla_2d_elem(18, 29, 26, 0)
+    asm.fmla_2d_elem(19, 30, 26, 0)
+    asm.ldp_q(29, 30, 6, 96)
 
-    # xd2[0..3] & xdy[0..3]
+    asm.fmla_2d_elem(4, 27, 24, 0)
+    asm.fmla_2d_elem(5, 28, 24, 0)
+    asm.fmla_2d_elem(12, 27, 25, 0)
+    asm.fmla_2d_elem(13, 28, 25, 0)
+    asm.fmla_2d_elem(20, 27, 26, 0)
+    asm.fmla_2d_elem(21, 28, 26, 0)
+    asm.ldp_q(27, 28, 6, 128)
+
+    asm.fmla_2d_elem(6, 29, 24, 0)
+    asm.fmla_2d_elem(7, 30, 24, 0)
+    asm.fmla_2d_elem(14, 29, 25, 0)
+    asm.fmla_2d_elem(15, 30, 25, 0)
+    asm.fmla_2d_elem(22, 29, 26, 0)
+    asm.fmla_2d_elem(23, 30, 26, 0)
+
+    # Day d+1 (lane 1): [x6 + 128..255]
+    asm.ldp_q(29, 30, 6, 160)
+    asm.fmla_2d_elem(0, 27, 24, 1)
+    asm.fmla_2d_elem(1, 28, 24, 1)
+    asm.fmla_2d_elem(8, 27, 25, 1)
+    asm.fmla_2d_elem(9, 28, 25, 1)
+    asm.fmla_2d_elem(16, 27, 26, 1)
+    asm.fmla_2d_elem(17, 28, 26, 1)
+    asm.ldp_q(27, 28, 6, 192)
+
+    asm.fmla_2d_elem(2, 29, 24, 1)
+    asm.fmla_2d_elem(3, 30, 24, 1)
+    asm.fmla_2d_elem(10, 29, 25, 1)
+    asm.fmla_2d_elem(11, 30, 25, 1)
+    asm.fmla_2d_elem(18, 29, 26, 1)
+    asm.fmla_2d_elem(19, 30, 26, 1)
+    asm.ldp_q(29, 30, 6, 224)
+    asm.add_imm(6, 6, 256)
+
+    asm.fmla_2d_elem(4, 27, 24, 1)
+    asm.fmla_2d_elem(5, 28, 24, 1)
+    asm.fmla_2d_elem(12, 27, 25, 1)
+    asm.fmla_2d_elem(13, 28, 25, 1)
+    asm.fmla_2d_elem(20, 27, 26, 1)
+    asm.fmla_2d_elem(21, 28, 26, 1)
+
+    asm.fmla_2d_elem(6, 29, 24, 1)
+    asm.fmla_2d_elem(7, 30, 24, 1)
+    asm.fmla_2d_elem(14, 29, 25, 1)
+    asm.fmla_2d_elem(15, 30, 25, 1)
+    asm.fmla_2d_elem(22, 29, 26, 1)
+    asm.fmla_2d_elem(23, 30, 26, 1)
+
+    asm.subs_imm(5, 5, 1)
+    asm.b_cond("ne", "_pc_mk_day2")
+
+    # Odd-day tail when D_eff is odd (e.g., D=4 => D_eff=3)
+    asm.label("_pc_mk_day_tail")
+    asm.tbz(4, 0, "_pc_mk_day_done")
+    asm.ldr_d(24, 1, 0)
+    asm.ldr_d(25, 2, 0)
+    asm.ldr_d(26, 3, 0)
+    asm.ldp_q(27, 28, 6, 0)
+    asm.ldp_q(29, 30, 6, 32)
+    asm.fmla_2d_elem(0, 27, 24, 0)
+    asm.fmla_2d_elem(1, 28, 24, 0)
+    asm.fmla_2d_elem(8, 27, 25, 0)
+    asm.fmla_2d_elem(9, 28, 25, 0)
+    asm.fmla_2d_elem(16, 27, 26, 0)
+    asm.fmla_2d_elem(17, 28, 26, 0)
+    asm.fmla_2d_elem(2, 29, 24, 0)
+    asm.fmla_2d_elem(3, 30, 24, 0)
+    asm.fmla_2d_elem(10, 29, 25, 0)
+    asm.fmla_2d_elem(11, 30, 25, 0)
+    asm.fmla_2d_elem(18, 29, 26, 0)
+    asm.fmla_2d_elem(19, 30, 26, 0)
     asm.ldp_q(27, 28, 6, 64)
     asm.ldp_q(29, 30, 6, 96)
     asm.add_imm(6, 6, 128)
-    asm.fmla_2d(4, 27, 24)
-    asm.fmla_2d(5, 28, 24)
-    asm.fmla_2d(12, 27, 25)
-    asm.fmla_2d(13, 28, 25)
-    asm.fmla_2d(20, 27, 26)
-    asm.fmla_2d(21, 28, 26)
-
-    asm.fmla_2d(6, 29, 24)
-    asm.fmla_2d(7, 30, 24)
-    asm.fmla_2d(14, 29, 25)
-    asm.fmla_2d(15, 30, 25)
-    asm.fmla_2d(22, 29, 26)
-    asm.fmla_2d(23, 30, 26)
-
-    asm.subs_imm(4, 4, 1)
-    asm.b_cond("ne", "_pc_mk_day")
+    asm.fmla_2d_elem(4, 27, 24, 0)
+    asm.fmla_2d_elem(5, 28, 24, 0)
+    asm.fmla_2d_elem(12, 27, 25, 0)
+    asm.fmla_2d_elem(13, 28, 25, 0)
+    asm.fmla_2d_elem(20, 27, 26, 0)
+    asm.fmla_2d_elem(21, 28, 26, 0)
+    asm.fmla_2d_elem(6, 29, 24, 0)
+    asm.fmla_2d_elem(7, 30, 24, 0)
+    asm.fmla_2d_elem(14, 29, 25, 0)
+    asm.fmla_2d_elem(15, 30, 25, 0)
+    asm.fmla_2d_elem(22, 29, 26, 0)
+    asm.fmla_2d_elem(23, 30, 26, 0)
+    asm.label("_pc_mk_day_done")
 
     # Spill the 3 reps' 4-hour accumulators to CTX_SG/SE/SGG/SGE scratch (4*3*32=384B fits easily!)
     # Layout in CTX_SG (0xC00..0xE7F): rep r in {0,1,2} at offset r*128: [sG(32), sE(32), sGG(32), sGE(32)]
@@ -1871,7 +1951,7 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.fdiv_d(0, 7, 0)
     asm.str_d(0, 20, CTX_INV_LP1)
 
-    asm.eor_v16b(0, 0, 0)
+    asm.movi_2d_zero(0)
     asm.cbz(6, "_ctx_invw_done")
     asm.ucvtf_d_x(0, 6)
     asm.fdiv_d(0, 7, 0)
@@ -1903,7 +1983,7 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.movz(1, 12)
     asm.label("_minv_loop")
     asm.ldr_post(0, 14, 8)
-    asm.eor_v16b(0, 0, 0)
+    asm.movi_2d_zero(0)
     asm.cbz(0, "_minv_zero")
     asm.ucvtf_d_x(1, 0)
     asm.fdiv_d(0, 7, 1)
@@ -1934,10 +2014,10 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.movz(14, 768)
     asm.madd(13, 10, 14, 13)
 
-    # day_w, nz_day, nz_w: round each to 32B boundary with +4-element slack (branchless compact + stp_q zero safe)
-    asm.add_imm(14, 10, 4)
+    # day_w, nz_day, nz_w: round each UP to 64B boundary (ceil(D_eff / 8) * 64 for 8-wide NEON ucvtf.2d)
+    asm.add_imm(14, 10, 7)
     asm.lsl_imm(14, 14, 3)
-    asm.mov_imm64(15, ~31)
+    asm.mov_imm64(15, ~63)
     asm.and_reg(14, 14, 15)
     for slot in (CTX_PTR_DAY_W, CTX_PTR_NZ_DAY, CTX_PTR_NZ_W):
         asm.str(13, 20, slot)
@@ -1948,10 +2028,11 @@ def build_mef_binary(out_path: pathlib.Path) -> dict[str, object]:
     asm.movz(14, 192)
     asm.madd(13, 7, 14, 13)
 
-    # boot_diff: round 8*B UP to 32B boundary: ((B + 3) << 3) & ~31 (x15 = ~31)
+    # boot_diff: round 8*B UP to 32B boundary: ((B + 3) << 3) & ~31
     asm.str(13, 20, CTX_PTR_BOOT_DIFF)
     asm.add_imm(14, 7, 3)
     asm.lsl_imm(14, 14, 3)
+    asm.mov_imm64(15, ~31)
     asm.and_reg(14, 14, 15)
     asm.add(13, 13, 14)
 

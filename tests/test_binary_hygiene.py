@@ -27,7 +27,7 @@ SECRET_RE = re.compile(
 )
 TEXT_EXTS = {".py", ".c", ".h", ".sh", ".md", ".json", ".csv", ".toml", ".txt", ".yml", ".yaml"}
 SKIP_DIRS = {".git", "dist", "build", "__pycache__", ".pytest_cache", ".ruff_cache", ".venv"}
-REQUIRED_NEON_OPCODES = ("fmla.2d", "fmls.2d", "fadd.2d", "fsub.2d", "fmul.2d", "fdiv.2d", "faddp.2d", "dup.2d", "eor.16b")
+REQUIRED_NEON_OPCODES = ("fmla.2d", "fmls.2d", "fadd.2d", "fsub.2d", "fmul.2d", "fdiv.2d", "faddp.2d", "dup.2d", "movi.2d", "ucvtf.2d")
 
 # Exhaustive allowlist of legal ARM64 instruction patterns referencing SP (register 31)
 ALLOWED_SP_INSN_RE = re.compile(
