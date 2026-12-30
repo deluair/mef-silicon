@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Keep Python assertions active even when the caller enables optimization.
+unset PYTHONOPTIMIZE
 # 6-Gate Local CI Verification Pipeline for deluair/mef-silicon (zero GitHub-hosted minutes).
 set -euo pipefail
 
